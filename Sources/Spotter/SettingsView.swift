@@ -306,6 +306,7 @@ private struct AISection: View {
 
             EditorRow()
             ScreenRow()
+            CheckRow()
             PracticeRow()
         }
         .onChange(of: ai.provider) {
@@ -492,6 +493,30 @@ private struct PracticeRow: View {
                 : (practice.path.isEmpty ? PracticeSettings.instructions : "Spotter can no longer use \(practice.displayPath). " + PracticeSettings.instructions))
                 .font(Theme.ui(12))
                 .foregroundStyle(practice.folder == nil && !practice.path.isEmpty ? Theme.amber : Theme.slate2)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 4)
+    }
+}
+
+/// Whether the AI looks at the learner's work before each step is left.
+private struct CheckRow: View {
+    @EnvironmentObject var ai: AISettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Check my work before moving on", isOn: $ai.checksWork)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(Theme.mint)
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+            Text(ai.checksWork
+                ? "When you press Next, \(ai.provider.company) reads your practice file (and your screen, if pointing is on) and says whether the step is done. Press Next again to move on regardless."
+                : "Off: Next moves straight to the following step.")
+                .font(Theme.ui(12))
+                .foregroundStyle(Theme.slate2)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
         }

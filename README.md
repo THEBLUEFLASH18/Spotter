@@ -29,6 +29,20 @@ In **Settings…**, choose Claude or ChatGPT, pick a model, and paste your own A
 - Usage is billed to your own Anthropic or OpenAI account.
 - The first time a newly signed build reads the key, macOS asks once (choose **Always Allow**).
 
+## Learning modes
+
+Under the goal field, choose how much Spotter should teach. Each mode has its own colour.
+
+- **Learn** (yellow): new to you. Spotter explains what the thing is, what the word means and each piece of syntax, one at a time, before any exercise.
+- **Rebuild** (red-orange): you knew it once. A short recap, then exercises from easy to hard.
+- **Practice** (green-blue): you know it. Exercises with little explanation.
+
+Command-1, 2 and 3 pick a mode from the keyboard.
+
+## Checking your work
+
+When you press Next on a step that asks for code, the AI reads your saved practice file (and your screen, if pointing is on) and says whether the step is done. If it isn't, it says what to look at without giving the answer; press Next again to move on regardless. Save your file first: the AI only sees what is saved. Turn this off in Settings with **Check my work before moving on**.
+
 ## Pointing at things
 
 Turn on **Point at things on my screen** in Settings and Spotter will draw an arrow and a highlight at what to click or where to type for each step.
@@ -39,7 +53,7 @@ Turn on **Point at things on my screen** in Settings and Spotter will draw an ar
 
 ## Starting from nothing
 
-If you ask to learn something and have no code for it yet, Spotter writes a small practice file with TODOs and offers to create it. You choose one main practice folder: make a folder wherever you like, right-click it in Finder, hold Option and choose “Copy … as Pathname”, and paste the path into Spotter (it asks the first time, and the setting is in Settings under “Practice folder”). Each practice item becomes a subfolder of it. Files open in your editor, or are shown in Finder when Spotter can't find an editor. Each step also comes with a one-line explanation of the idea behind it.
+If you ask to learn something and have no code for it yet, Spotter writes a small practice file with TODOs and offers to create it. You choose one main practice folder: make a folder wherever you like, right-click it in Finder, hold Option and choose “Copy … as Pathname”, and paste the path into Spotter (it asks the first time, and the setting is in Settings under “Practice folder”). Each practice item becomes a subfolder of it. Files open in your editor, or are shown in Finder when Spotter can't find an editor. Spotter opens your main practice folder in the editor each time, so you only need to tell the editor to trust it once. If a practice file shows without comment colours or other extensions, the editor opened the folder in Restricted Mode: click “Restricted Mode” at its bottom-left and choose Trust. Each step also comes with a one-line explanation of the idea behind it.
 
 If you use the Better Comments extension in VS Code, Cursor or Windsurf, Spotter writes the practice file's comments with its tags so they show in colour: `!` for a warning, `?` for a question to think about, `TODO` for code you need to write, `*` for a key idea. It uses your own tags if you have customised them.
 

@@ -25,7 +25,7 @@ struct SignalBar: View {
 
         VStack(spacing: 0) {
             switch session.phase {
-            case .idle: prompt
+            case .idle: idle
             case .thinking: thinkingRow
             case .starter: starterRow
             case .step(let i): step(i)
@@ -68,6 +68,16 @@ struct SignalBar: View {
         .padding(.leading, 14)
         .padding(.trailing, ready ? 8 : 12)
         .frame(height: 42)
+    }
+
+    /// The field, and under it the choice of how much to teach.
+    private var idle: some View {
+        VStack(spacing: 0) {
+            prompt
+            ModePicker()
+                .padding(.horizontal, 12)
+                .padding(.bottom, 9)
+        }
     }
 
     private var thinkingRow: some View {
@@ -128,7 +138,7 @@ struct SignalBar: View {
                     .buttonStyle(SignalButton(primary: false, size: 12, vertical: 5, horizontal: 10, glowing: false))
                     .opacity(i == 0 ? 0.4 : 1)
                     .disabled(i == 0)
-                Button(i + 1 == count ? "Done" : "Next →") { session.next() }
+                Button(session.nextLabel(arrow: true)) { session.next() }
                     .buttonStyle(SignalButton(primary: true, size: 12, vertical: 5, horizontal: 12, glowing: true))
             }
             .padding(.top, 8)
@@ -202,7 +212,7 @@ struct QuietBar: View {
     var body: some View {
         VStack(spacing: 0) {
             switch session.phase {
-            case .idle: prompt
+            case .idle: idle
             case .thinking:
                 thinking
                 SweepLine()
@@ -228,6 +238,15 @@ struct QuietBar: View {
         .padding(.leading, 14)
         .padding(.trailing, 10)
         .frame(height: 38)
+    }
+
+    private var idle: some View {
+        VStack(spacing: 0) {
+            prompt
+            ModePicker()
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+        }
     }
 
     private var thinking: some View {
@@ -273,7 +292,7 @@ struct QuietBar: View {
                     .buttonStyle(QuietButton(primary: false))
                     .opacity(i == 0 ? 0.4 : 1)
                     .disabled(i == 0)
-                Button(i + 1 == session.steps.count ? "Done" : "Next") { session.next() }
+                Button(session.nextLabel(arrow: false)) { session.next() }
                     .buttonStyle(QuietButton(primary: true))
             }
             .padding(10)
@@ -409,6 +428,13 @@ struct StarterText: View {
                     .font(Theme.ui(max(size - 2, 11)))
                     .foregroundStyle(Theme.slate)
                     .fixedSize(horizontal: false, vertical: true)
+                if ["vscode", "cursor", "windsurf"].contains(editors.currentID ?? "") {
+                    // In Restricted Mode the editor switches extensions off, comment colours included.
+                    Text("The first time, your editor may open this folder in Restricted Mode, with extensions and comment colours off. Choose Trust when it asks, or click “Restricted Mode” at its bottom-left.")
+                        .font(Theme.ui(11))
+                        .foregroundStyle(Theme.slate2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 // First time: the learner says where their practice should live.
                 Text(practice.isMissing
@@ -425,43 +451,133 @@ struct StarterText: View {
     }
 }
 
-/// Under a step: what the pointer is doing, or the shortcuts for moving on from another app.
+/// Under a step: what the AI made of the learner's work, and what the pointer is doing.
 struct StepStatus: View {
     @EnvironmentObject var session: Session
 
     var body: some View {
-        HStack(spacing: 6) {
-            switch session.pointing {
-            case .off:
-                Keycap("⌃")
-                Keycap("⌥")
-                Keycap("N")
-                Text("next, from any app").foregroundStyle(Theme.slate2)
-            case .looking:
-                Circle().fill(Theme.cyan).frame(width: 6, height: 6).modifier(Pulse(active: true, period: 1.2))
-                Text("Looking at your screen…").foregroundStyle(Theme.slate)
-            case .found(let label):
-                Circle().fill(Theme.mint).frame(width: 6, height: 6)
-                Text("Pointing at \(label)").foregroundStyle(Theme.slate).lineLimit(1)
-                again
-            case .nothing:
-                Circle().fill(Theme.slate2).frame(width: 6, height: 6)
-                Text("Nothing to point at for this step").foregroundStyle(Theme.slate2).lineLimit(1)
-                again
-            case .failed(let message):
-                Circle().fill(Theme.rose).frame(width: 6, height: 6)
-                Text(message).foregroundStyle(Theme.rose).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                again
+        VStack(alignment: .leading, spacing: 5) {
+            switch session.review {
+            case .checking:
+                line(Theme.cyan, pulsing: true) {
+                    Text("Checking your work…").foregroundStyle(Theme.slate)
+                }
+            case .needsWork(let message):
+                line(Theme.amber) {
+                    Text(stepText(message, size: 12, colour: Theme.amber)).fixedSize(horizontal: false, vertical: true)
+                }
+                link("Check again") { session.checkAgain() }
+            case .passed(let message):
+                line(Theme.mint) {
+                    Text(stepText("✓ " + message, size: 12, colour: Theme.slate)).fixedSize(horizontal: false, vertical: true)
+                }
+            case .unchecked(let message):
+                line(Theme.amber) {
+                    Text(message).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+                }
+                link("Check again") { session.checkAgain() }
+            case .none:
+                if let praise = session.praise, !praise.isEmpty {
+                    line(Theme.mint) {
+                        Text(stepText("✓ " + praise, size: 12, colour: Theme.slate)).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let note = session.note {
+                    line(Theme.slate2) {
+                        Text(note).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                pointing
             }
         }
         .font(Theme.ui(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var again: some View {
-        Button("Look again") { session.point() }
+    @ViewBuilder
+    private var pointing: some View {
+        switch session.pointing {
+        case .off:
+            // Nothing else to say: show the shortcut, unless there is praise above it already.
+            if session.praise == nil, session.note == nil {
+                HStack(spacing: 6) {
+                    Keycap("⌃")
+                    Keycap("⌥")
+                    Keycap("N")
+                    Text("next, from any app").foregroundStyle(Theme.slate2)
+                }
+            }
+        case .looking:
+            line(Theme.cyan, pulsing: true) { Text("Looking at your screen…").foregroundStyle(Theme.slate) }
+        case .found(let label):
+            HStack(spacing: 6) {
+                line(Theme.mint) { Text("Pointing at \(label)").foregroundStyle(Theme.slate).lineLimit(1) }
+                link("Look again") { session.point() }
+            }
+        case .nothing:
+            HStack(spacing: 6) {
+                line(Theme.slate2) { Text("Nothing to point at for this step").foregroundStyle(Theme.slate2).lineLimit(1) }
+                link("Look again") { session.point() }
+            }
+        case .failed(let message):
+            line(Theme.rose) {
+                Text(message).foregroundStyle(Theme.rose).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            link("Look again") { session.point() }
+        }
+    }
+
+    private func line<Content: View>(_ colour: Color, pulsing: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle().fill(colour).frame(width: 6, height: 6)
+                .modifier(Pulse(active: pulsing, period: 1.2))
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+            content()
+        }
+    }
+
+    private func link(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
             .buttonStyle(.plain)
             .font(Theme.ui(12, .medium))
             .foregroundStyle(Theme.cyan)
-            .help("Take a fresh look at the screen (Control-Option-P)")
+    }
+}
+
+/// Learn, Rebuild or Practice: how much Spotter teaches before it asks. Each has its own colour.
+struct ModePicker: View {
+    @EnvironmentObject var session: Session
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(Mode.allCases.enumerated()), id: \.element) { index, mode in
+                let selected = mode == session.mode
+                Button { session.mode = mode } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(LinearGradient(colors: [mode.accent.primary, mode.accent.secondary], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: 7, height: 7)
+                        Text(mode.title)
+                            .font(Theme.ui(11, selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Theme.paper : Theme.slate)
+                    }
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 8)
+                    .background(selected ? Theme.ink3 : Color.clear, in: Capsule())
+                    .overlay(Capsule().strokeBorder(selected ? mode.accent.primary.opacity(0.7) : Theme.line, lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("\(mode.blurb) (Command-\(index + 1))")
+                .accessibilityLabel("\(mode.title) mode. \(mode.blurb)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Text(session.mode.blurb)
+                .font(Theme.ui(11))
+                .foregroundStyle(Theme.slate2)
+                .lineLimit(1)
+                .padding(.leading, 4)
+            Spacer(minLength: 0)
+        }
     }
 }

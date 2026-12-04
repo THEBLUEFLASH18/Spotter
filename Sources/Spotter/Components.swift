@@ -87,7 +87,7 @@ struct SpinRing: View {
 }
 
 /// Step copy with `inline code` picked out in mono.
-func stepText(_ source: String, size: CGFloat) -> AttributedString {
+func stepText(_ source: String, size: CGFloat, colour: Color = Theme.paper) -> AttributedString {
     var out = AttributedString()
     for (i, part) in source.components(separatedBy: "`").enumerated() {
         var run = AttributedString(part)
@@ -96,7 +96,7 @@ func stepText(_ source: String, size: CGFloat) -> AttributedString {
             run.foregroundColor = Theme.mint
         } else {
             run.font = Theme.ui(size)
-            run.foregroundColor = Theme.paper
+            run.foregroundColor = colour
         }
         out += run
     }
@@ -111,7 +111,13 @@ struct GoalField: View {
     let size: CGFloat
     let caret: Color
 
-    private let placeholder = "What do you want to practice?"
+    private var placeholder: String {
+        switch session.mode {
+        case .learn: return "What do you want to learn?"
+        case .rebuild: return "What do you want to brush up on?"
+        case .practice: return "What do you want to practice?"
+        }
+    }
 
     var body: some View {
         Group {

@@ -28,8 +28,11 @@ enum Theme {
     static let slate2 = Color(hex: 0x5E6676)
 
     // Accents
-    static let mint = Color(hex: 0x3EF2B0)
-    static let cyan = Color(hex: 0x2BC4FF)
+    /// The current mode's colours. `mint` and `cyan` keep their original names from the design tokens,
+    /// but now follow the mode: mint/cyan for Practice, yellow/amber for Learn, red/orange for Rebuild.
+    static var accent = Accent.practice
+    static var mint: Color { accent.primary }
+    static var cyan: Color { accent.secondary }
     static let amber = Color(hex: 0xFFB84D)
     static let rose = Color(hex: 0xFF6B7A)
 
@@ -39,8 +42,10 @@ enum Theme {
     static let glass = Color(hex: 0x141922, alpha: 0.74)
     static let glassStrong = Color(hex: 0x0E1116, alpha: 0.88)
 
-    static let glow = LinearGradient(colors: [mint, cyan], startPoint: .leading, endPoint: .trailing)
-    static let glowDiagonal = LinearGradient(colors: [mint, cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static var glow: LinearGradient { LinearGradient(colors: [mint, cyan], startPoint: .leading, endPoint: .trailing) }
+    static var glowDiagonal: LinearGradient {
+        LinearGradient(colors: [mint, cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
     /// --ease-calm: cubic-bezier(.2,.7,.2,1)
     static func calm(_ duration: Double) -> Animation {

@@ -26,6 +26,18 @@ enum Phase: Equatable {
     case failed(String)
 }
 
+/// Where the check of the learner's work on the current step stands.
+enum Review: Equatable {
+    case none
+    case checking
+    /// The AI thinks the step isn't done yet; the message says what to look at.
+    case needsWork(String)
+    /// The last step passed; shown before the session ends.
+    case passed(String)
+    /// The check couldn't be made on the last step (no credit, offline…); the message says why.
+    case unchecked(String)
+}
+
 /// What the on-screen pointer is doing for the current step.
 enum Pointing: Equatable {
     /// Not in use: no key, screen access off, or sample steps.
@@ -41,8 +53,24 @@ final class Session: ObservableObject {
     @Published var direction: Direction {
         didSet { UserDefaults.standard.set(direction.rawValue, forKey: "direction") }
     }
+    /// How much to teach: chosen in the bar before starting, and it sets the glow colour.
+    @Published var mode: Mode {
+        didSet {
+            Theme.accent = mode.accent
+            UserDefaults.standard.set(mode.rawValue, forKey: "mode")
+        }
+    }
     @Published var goal = ""
     @Published var phase: Phase = .idle
+    /// The check of the learner's work on the step that is showing.
+    @Published private(set) var review: Review = .none
+    /// What the AI said about the step just passed, shown on the next one.
+    @Published private(set) var praise: String?
+    /// Something the learner should know on this step that isn't praise: a check that couldn't run,
+    /// or what to do if the editor opened the folder with its extensions switched off.
+    @Published private(set) var note: String?
+    /// The saved files as they were at the last check, to notice "nothing was saved since".
+    private var lastSaved: [String] = []
     @Published var steps: [Planner.Step] = []
     @Published private(set) var summary = ""
     @Published private(set) var starter: Planner.Starter?
@@ -57,6 +85,9 @@ final class Session: ObservableObject {
     var onDismiss: () -> Void = {}
     private var planning: Task<Void, Never>?
     private var looking: Task<Void, Never>?
+    private var checking: Task<Void, Never>?
+    /// The folder of the practice file created this session, whose files are sent for checking.
+    private var sessionFolder: URL?
 
     /// Provider, model and API key. When nil or no key is saved, sample steps are used.
     var ai: AISettings?
@@ -74,6 +105,12 @@ final class Session: ObservableObject {
     init(direction: Direction? = nil, goal: String = "", phase: Phase = .idle, pointer: Planner.Target? = nil) {
         let saved = UserDefaults.standard.string(forKey: "direction").flatMap(Direction.init(rawValue:))
         self.direction = direction ?? saved ?? .signal
+        // `--mode learn` on the command line overrides the saved mode (for demos and still renders).
+        let arguments = CommandLine.arguments
+        let flagged = arguments.firstIndex(of: "--mode").flatMap { $0 + 1 < arguments.count ? Mode(rawValue: arguments[$0 + 1]) : nil }
+        let savedMode = flagged ?? UserDefaults.standard.string(forKey: "mode").flatMap(Mode.init(rawValue:))
+        self.mode = savedMode ?? .practice
+        Theme.accent = (savedMode ?? .practice).accent
         self.goal = goal
         self.phase = phase
         // Only still renders pass a pointer in, to show what the arrow looks like.
@@ -102,6 +139,7 @@ final class Session: ObservableObject {
         let goal = trimmedGoal
         let editor = editors?.currentName
         let commentTags = CommentStyle.promptLine(editors?.commentTags ?? [])
+        let mode = self.mode
         let settings = ai
         let provider = settings?.provider
         // Decided from the saved-key flag alone, so starting never waits on the Keychain.
@@ -110,6 +148,8 @@ final class Session: ObservableObject {
         let sees = usesAI && canSee
         planner = usesAI ? provider?.title : nil
         clearPointer()
+        clearReview()
+        sessionFolder = nil
         active = nil
         starter = nil
         starterFile = nil
@@ -132,7 +172,7 @@ final class Session: ObservableObject {
                     do {
                         result = .success(try await Planner.plan(
                             provider: provider, model: model, key: key, goal: goal, editor: editor,
-                            commentTags: commentTags, image: image))
+                            commentTags: commentTags, mode: mode, image: image))
                     } catch {
                         result = .failure(error)
                     }
@@ -183,9 +223,16 @@ final class Session: ObservableObject {
         do {
             let saved = try PracticeFiles.write(starter, goal: trimmedGoal, in: root)
             starterFile = saved.file
-            PracticeFiles.open(folder: saved.folder, file: saved.file, editorApp: editors?.appURL)
+            sessionFolder = saved.folder
+            lastSaved = PracticeFiles.readSession(folder: saved.folder).map(\.content)
+            // Open the main practice folder rather than the new subfolder, so the editor only has to be told
+            // to trust it once. Not when that folder is the Desktop or similar: then open just the session.
+            let workspace = PracticeFiles.isBroadFolder(root) ? saved.folder : root
+            let opensInEditor = editors?.appURL != nil
+            PracticeFiles.open(folder: workspace, file: saved.file, editorApp: editors?.appURL)
             // Give the editor a moment to open the file before looking at the screen.
-            show(step: 0, pointAfter: 3.5)
+            let family = ["vscode", "cursor", "windsurf"].contains(editors?.currentID ?? "")
+            show(step: 0, pointAfter: 3.5, note: opensInEditor && family ? Session.trustNote : nil)
         } catch {
             phase = .failed(Planner.describe(error))
         }
@@ -199,19 +246,111 @@ final class Session: ObservableObject {
 
     // MARK: Steps
 
-    private func show(step index: Int, pointAfter delay: Double = 0) {
+    /// Restricted Mode is the usual reason an editor shows a practice file without its extensions.
+    static let trustNote =
+        "No comment colours? Your editor opened this folder in Restricted Mode, which turns extensions off. Click “Restricted Mode” at its bottom-left and choose Trust. You only do this once."
+
+    private func show(step index: Int, pointAfter delay: Double = 0, praise: String? = nil, note: String? = nil) {
+        checking?.cancel()
+        review = .none
+        self.praise = praise
+        self.note = note
         phase = .step(index)
         point(after: delay)
     }
 
+    /// Next: first has the AI look at the work, when there is something to look at. Pressing it again
+    /// while that is running, or after a "not yet", moves on anyway: the learner is always in charge.
     func next() {
         guard case .step(let i) = phase else { return }
-        if i + 1 < steps.count { show(step: i + 1) } else { finish() }
+        switch review {
+        // Only steps that ask for code are worth a check; explanations go straight on.
+        case .none where canCheck && steps.indices.contains(i) && steps[i].check: check(step: i)
+        default: advance(from: i)
+        }
     }
 
     func back() {
         guard case .step(let i) = phase, i > 0 else { return }
         show(step: i - 1)
+    }
+
+    /// What the Next button says, given where the check stands.
+    func nextLabel(arrow: Bool) -> String {
+        guard case .step(let i) = phase else { return "Next" }
+        let last = i + 1 == steps.count
+        switch review {
+        case .checking: return "Skip check"
+        case .needsWork, .unchecked: return last ? "Finish anyway" : "Next anyway"
+        case .passed: return "Finish"
+        case .none: return last ? "Done" : (arrow ? "Next →" : "Next")
+        }
+    }
+
+    /// Has the AI look at the current step again (after the learner fixed something).
+    func checkAgain() {
+        guard case .step(let i) = phase, canCheck else { return }
+        check(step: i)
+    }
+
+    private func advance(from index: Int, praise: String? = nil, note: String? = nil) {
+        checking?.cancel()
+        if index + 1 < steps.count { show(step: index + 1, praise: praise, note: note) } else { finish() }
+    }
+
+    // MARK: Checking the work
+
+    /// There is something for the AI to look at: a practice file made this session, or the screen.
+    private var canCheck: Bool {
+        active != nil && ai?.checksWork == true && (sessionFolder != nil || canSee)
+    }
+
+    private func check(step index: Int) {
+        guard let active, steps.indices.contains(index) else { return advance(from: index) }
+        let step = steps[index].text, goal = trimmedGoal, editor = editors?.currentName
+        let folder = sessionFolder, sees = canSee, capture = self.capture
+        let isLast = index + 1 == steps.count
+        checking?.cancel()
+        review = .checking
+        checking = Task { [weak self] in
+            let files = folder.map { PracticeFiles.readSession(folder: $0) } ?? []
+            var image: Planner.Image?
+            if sees, let capture {
+                image = try? await capture(Planner.imageLimits(provider: active.provider, model: active.model))
+            }
+            // Nothing readable after all: don't hold the learner up.
+            guard !files.isEmpty || image != nil else {
+                if let self, !Task.isCancelled, self.phase == .step(index) { self.advance(from: index) }
+                return
+            }
+            let contents = files.map(\.content)
+            let outcome: Result<Planner.Verdict, Error>
+            do {
+                outcome = .success(try await Planner.check(
+                    provider: active.provider, model: active.model, key: active.key,
+                    goal: goal, step: step, editor: editor, files: files, image: image))
+            } catch {
+                outcome = .failure(error)
+            }
+            guard let self, !Task.isCancelled, self.phase == .step(index), self.review == .checking else { return }
+            let unchangedOnDisk = !contents.isEmpty && contents == self.lastSaved
+            self.lastSaved = contents
+
+            switch outcome {
+            case .failure(let error):
+                // Never block the learner, but never pretend the step was checked either.
+                let reason = "Couldn’t check that step: " + Planner.describe(error)
+                if isLast { self.review = .unchecked(reason) } else { self.advance(from: index, note: reason) }
+            case .success(let verdict) where !verdict.passed:
+                // The AI only sees what is saved. If nothing was saved since last time and it can't see the
+                // screen, the likeliest problem is an unsaved file, not wrong code.
+                let saveHint = unchangedOnDisk && image == nil
+                    ? " Spotter reads the saved file: press Command-S in your editor, then Check again." : ""
+                self.review = .needsWork(verdict.feedback + saveHint)
+            case .success(let verdict):
+                if isLast { self.review = .passed(verdict.feedback) } else { self.advance(from: index, praise: verdict.feedback) }
+            }
+        }
     }
 
     // MARK: Pointing
@@ -264,6 +403,15 @@ final class Session: ObservableObject {
         pointing = .off
     }
 
+    private func clearReview() {
+        checking?.cancel()
+        checking = nil
+        review = .none
+        praise = nil
+        note = nil
+        lastSaved = []
+    }
+
     // MARK: Leaving
 
     /// Esc: stop thinking, or close the overlay.
@@ -280,6 +428,8 @@ final class Session: ObservableObject {
     func finish() {
         planning?.cancel()
         clearPointer()
+        clearReview()
+        sessionFolder = nil
         practice?.reset()
         active = nil
         phase = .idle

@@ -74,6 +74,8 @@ enum PracticeFiles {
     /// Opens the folder and file in the chosen editor. With no editor to hand, the file is only shown in
     /// Finder: a model-written file must never go to whatever app happens to be the default for its type
     /// (a browser would render .html, a launcher could run .py).
+    /// `folder` should be the learner's main practice folder: opening that same folder every time means the
+    /// editor is asked to trust it once, instead of treating each new session folder as unknown.
     @MainActor
     static func open(folder: URL, file: URL, editorApp: URL?) {
         guard let editorApp, FileManager.default.fileExists(atPath: editorApp.path) else {
@@ -87,5 +89,38 @@ enum PracticeFiles {
                 DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([file]) }
             }
         }
+    }
+
+    /// True for the home folder, Desktop, Documents, Downloads or a whole volume: places that hold far more
+    /// than practice, which an editor should not be asked to open and trust in one go.
+    static func isBroadFolder(_ url: URL) -> Bool {
+        let manager = FileManager.default
+        let path = url.standardizedFileURL.path
+        var broad = [manager.homeDirectoryForCurrentUser]
+        for directory in [FileManager.SearchPathDirectory.desktopDirectory, .documentDirectory, .downloadsDirectory] {
+            broad += manager.urls(for: directory, in: .userDomainMask)
+        }
+        if broad.contains(where: { $0.standardizedFileURL.path == path }) { return true }
+        return path == "/" || (path.hasPrefix("/Volumes/") && path.split(separator: "/").count <= 2)
+    }
+
+    /// The learner's files for one session, as text, for the AI to check. Small source files only.
+    static func readSession(folder: URL, maxFiles: Int = 6, maxBytesEach: Int = 20_000, maxTotal: Int = 40_000) -> [(name: String, content: String)] {
+        let manager = FileManager.default
+        let names = ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        var out: [(String, String)] = []
+        var total = 0
+        for name in names where !name.hasPrefix(".") && allowedExtensions.contains((name as NSString).pathExtension.lowercased()) {
+            let url = folder.appendingPathComponent(name)
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue,
+                  let data = try? Data(contentsOf: url), data.count <= maxBytesEach, total + data.count <= maxTotal,
+                  let text = String(data: data, encoding: .utf8)
+            else { continue }
+            out.append((name, text))
+            total += data.count
+            if out.count >= maxFiles { break }
+        }
+        return out
     }
 }

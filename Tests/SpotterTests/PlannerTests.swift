@@ -244,7 +244,7 @@ func planJSON(_ steps: [String], starter: (String, String)? = nil, summary: Stri
     let object: [String: Any] = [
         "summary": summary,
         "starter": ["needed": starter != nil, "filename": starter?.0 ?? "", "content": starter?.1 ?? ""],
-        "steps": steps.map { ["text": $0, "why": ""] },
+        "steps": steps.map { ["text": $0, "why": "", "check": true] },
     ]
     return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
 }
@@ -596,5 +596,119 @@ extension CommentStyleTests {
         for needle in ["Comment tags", "single-line comment", "<!-- ! ... -->", "/* ! ... */", "never begin with a tag"] {
             XCTAssertTrue(text.contains(needle), needle)
         }
+    }
+}
+
+final class ModeAndCheckTests: XCTestCase {
+    func testEveryModeIsDescribedToTheModel() {
+        for mode in Mode.allCases {
+            XCTAssertTrue(Planner.instructions.contains("- \(mode.rawValue):"), "instructions must define \(mode.rawValue)")
+            XCTAssertEqual(mode.promptLine, "Mode: \(mode.rawValue)")
+        }
+        XCTAssertGreaterThan(Mode.learn.maxSteps, Mode.practice.maxSteps, "teaching takes more steps than drilling")
+        XCTAssertNotEqual(Mode.learn.accent, Mode.practice.accent)
+        XCTAssertNotEqual(Mode.rebuild.accent, Mode.practice.accent)
+    }
+
+    func testModeReachesTheRequestAndRaisesTheStepLimit() throws {
+        XCTAssertEqual(Planner.userMessage(goal: "Sets", editor: "VS Code", commentTags: nil, mode: .learn), "Sets\n\nMode: learn\nEditor: VS Code")
+        XCTAssertEqual(Planner.userMessage(goal: "Sets", editor: nil), "Sets")
+        let request = try Planner.planRequest(provider: .openai, model: "gpt-6.2-astra", key: "k", goal: "Sets", mode: .rebuild)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains("Mode: rebuild"))
+
+        let many = planJSON((1...20).map { "Step \($0)" })
+        XCTAssertEqual(try Planner.decodePlan(many).steps.count, 8)
+        XCTAssertEqual(try Planner.decodePlan(many, maxSteps: Mode.learn.maxSteps).steps.count, 12)
+    }
+
+    func testCheckRequestCarriesTheStepAndTheFiles() throws {
+        let files = [(name: "sets.js", content: "const fruits = new Set();\n")]
+        for provider in AIProvider.allCases {
+            let request = try Planner.checkRequest(
+                provider: provider, model: provider.defaultModel, key: "SECRET", goal: "Learn sets",
+                step: "Create an empty Set", editor: "VS Code", files: files, image: nil)
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertTrue(body.contains("Create an empty Set"))
+            XCTAssertTrue(body.contains("sets.js"))
+            XCTAssertTrue(body.contains("new Set()"))
+            XCTAssertFalse(body.contains("SECRET"))
+        }
+        XCTAssertTrue(Planner.checkMessage(goal: "g", step: "s", editor: nil, files: []).contains("judge from the screenshot"))
+    }
+
+    func testVerdictParsing() throws {
+        func claude(_ text: String) -> Data {
+            try! JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": text]]])
+        }
+        let pass = try Planner.verdict(provider: .claude, status: 200, data: claude(#"{"passed":true,"feedback":" Nice: `fruits` is a Set. "}"#))
+        XCTAssertEqual(pass, Planner.Verdict(passed: true, feedback: "Nice: `fruits` is a Set."))
+        let fail = try Planner.verdict(provider: .claude, status: 200, data: claude(#"{"passed":false,"feedback":"`add` is missing."}"#))
+        XCTAssertFalse(fail.passed)
+        XCTAssertThrowsError(try Planner.verdict(provider: .claude, status: 200, data: claude("not json")))
+        XCTAssertThrowsError(try Planner.verdict(provider: .claude, status: 401, data: Data()))
+        let openai = try JSONSerialization.data(withJSONObject: ["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": #"{"passed":true,"feedback":"ok"}"#]]]]])
+        XCTAssertTrue(try Planner.verdict(provider: .openai, status: 200, data: openai).passed)
+    }
+
+    func testReadingASessionFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-read-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("print(1)\n".utf8).write(to: folder.appendingPathComponent("a.py"))
+        try Data("secret".utf8).write(to: folder.appendingPathComponent(".env"))
+        try Data([0xFF, 0xFE, 0x00]).write(to: folder.appendingPathComponent("b.py"))        // not text
+        try Data("x".utf8).write(to: folder.appendingPathComponent("tool.command"))          // not a source type
+        try Data(String(repeating: "x", count: 30_000).utf8).write(to: folder.appendingPathComponent("big.js"))
+        let files = PracticeFiles.readSession(folder: folder)
+        XCTAssertEqual(files.map(\.name), ["a.py"])
+        XCTAssertEqual(files.first?.content, "print(1)\n")
+        XCTAssertTrue(PracticeFiles.readSession(folder: folder.appendingPathComponent("missing")).isEmpty)
+    }
+
+    func testVerdictSchemaIsStrict() {
+        XCTAssertEqual(Planner.verdictSchema["additionalProperties"] as? Bool, false)
+        XCTAssertEqual(Set(Planner.verdictSchema["required"] as? [String] ?? []), ["passed", "feedback"])
+    }
+}
+
+
+extension ModeAndCheckTests {
+    func testStepsSayWhetherThereIsAnythingToCheck() throws {
+        let text = #"{"summary":"","starter":{"needed":false,"filename":"","content":""},"steps":[{"text":"A Set holds each value once.","why":"","check":false},{"text":"Create one.","why":"","check":true},{"text":"Old format."}]}"#
+        let steps = try Planner.decodePlan(text).steps
+        XCTAssertEqual(steps.map(\.check), [false, true, true], "a missing flag means check it")
+    }
+
+    func testLongExplanationsAreNotCutMidSentence() {
+        let sentence = "A Set is a collection that holds each value only once. "
+        let long = String(repeating: sentence, count: 20)
+        let cut = Planner.clipped(long, 300)
+        XCTAssertLessThanOrEqual(cut.count, 300)
+        XCTAssertTrue(cut.hasSuffix("."), cut)
+        XCTAssertEqual(Planner.clipped("short", 300), "short")
+        let noStops = String(repeating: "word ", count: 100)
+        XCTAssertTrue(Planner.clipped(noStops, 50).hasSuffix("…"))
+        let ticks = "Use `add` and then `size` and then `has` and `delete` and `clear`"
+        XCTAssertEqual(Planner.clipped(ticks, 40).filter { $0 == "`" }.count % 2, 0, "no dangling backtick")
+        // A learn-mode explanation of about 500 characters survives whole.
+        let explanation = String(repeating: sentence, count: 9)
+        XCTAssertEqual(Planner.clipped(explanation, 700), explanation.trimmingCharacters(in: .whitespaces))
+    }
+
+    func testBroadFoldersAreNotOpenedWhole() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        XCTAssertTrue(PracticeFiles.isBroadFolder(home))
+        XCTAssertTrue(PracticeFiles.isBroadFolder(home.appendingPathComponent("Desktop")))
+        XCTAssertTrue(PracticeFiles.isBroadFolder(home.appendingPathComponent("Documents/")))
+        XCTAssertTrue(PracticeFiles.isBroadFolder(URL(fileURLWithPath: "/")))
+        XCTAssertTrue(PracticeFiles.isBroadFolder(URL(fileURLWithPath: "/Volumes/USB")))
+        XCTAssertFalse(PracticeFiles.isBroadFolder(home.appendingPathComponent("Desktop/Practices")))
+        XCTAssertFalse(PracticeFiles.isBroadFolder(URL(fileURLWithPath: "/Volumes/USB/Practice")))
+    }
+
+    func testCheckSaysTheFilesAreAsSaved() {
+        XCTAssertTrue(Planner.checkInstructions.contains("as last SAVED to disk"))
+        XCTAssertTrue(Planner.checkMessage(goal: "g", step: "s", editor: nil, files: [(name: "a.py", content: "x")]).contains("as last saved"))
+        XCTAssertTrue(Planner.instructions.contains("The Mode line decides this"))
     }
 }

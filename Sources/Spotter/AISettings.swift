@@ -37,6 +37,10 @@ final class AISettings: ObservableObject {
     @Published var seesScreen: Bool {
         didSet { UserDefaults.standard.set(seesScreen, forKey: "aiSeesScreen") }
     }
+    /// Whether Spotter asks the AI to look at the learner's work before moving to the next step.
+    @Published var checksWork: Bool {
+        didSet { UserDefaults.standard.set(checksWork, forKey: "aiChecksWork") }
+    }
     @Published private var models: [AIProvider: String] = [:]
     @Published private(set) var hasKey: [AIProvider: Bool] = [:]
     /// Keys read this launch, so the Keychain is asked at most once per provider.
@@ -46,6 +50,7 @@ final class AISettings: ObservableObject {
         let saved = UserDefaults.standard.string(forKey: "aiProvider").flatMap(AIProvider.init(rawValue:))
         provider = saved ?? .claude
         seesScreen = UserDefaults.standard.bool(forKey: "aiSeesScreen")
+        checksWork = UserDefaults.standard.object(forKey: "aiChecksWork") as? Bool ?? true
         for p in AIProvider.allCases {
             let stored = UserDefaults.standard.string(forKey: "aiModel.\(p.rawValue)")
             // Fall back to the default if a stored model is no longer offered.

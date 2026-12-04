@@ -12,6 +12,8 @@ enum Planner {
     struct Step: Equatable {
         let text: String
         var why: String = ""
+        /// False for steps that only explain or ask the learner to read or think: nothing to verify.
+        var check: Bool = true
     }
 
     /// A practice file the AI wrote for a learner who has no code yet.
@@ -46,16 +48,39 @@ enum Planner {
 
     static let instructions = """
     You are Spotter, a coding coach that sits beside a learner's editor. The learner tells you what \
-    they want to practice. Plan a short session of 4 to 7 steps that leads them to do the work themselves.
+    they want to work on. Plan a short session that leads them to do the work themselves. How many steps, \
+    and how much you teach before asking them to do, depends on the mode (see Modes below).
 
     Each step has two parts. "text" is the action: one or two short sentences, concrete, doable in a few \
     minutes. "why" is one short sentence that teaches the idea behind it, in plain words a beginner can \
-    follow; leave it empty only when there is nothing to explain. Put the steps in the order the learner \
-    should do them, and make the last step a way to check that the result works.
+    follow (longer in learn mode, see Modes); leave it empty only when there is nothing to explain. \
+    "check" is true only when the step asks the learner to write or change code, so there is something in \
+    their file to verify; it is false for steps that only explain, or ask them to read, think or run \
+    something. Put the steps in the order the learner should do them, and make the last step a way to \
+    check that the result works.
 
     Coach, don't solve: name the function, concept or idiom to reach for, but don't write out the \
     finished solution or whole blocks of code in the steps. Wrap code identifiers and short snippets in \
     single backticks. Use no other formatting and don't number the steps.
+
+    Modes. The message has a "Mode:" line saying how much the learner already knows:
+    - learn: this is new to them. TEACH before you ask. Use 7 to 12 steps. The first steps do nothing but \
+    explain, one idea each: what the thing is in everyday words and what problem it solves, including what \
+    the word itself means (for a `Set`, that it is a collection that holds each value only once); then each \
+    piece of syntax they will need, one per step, saying what it does and how it is written. In this mode \
+    you may show a one-line example of each new piece of syntax in backticks, with different names and \
+    values than the exercise uses, and "why" should be a full plain-language explanation of two to four \
+    sentences (at most about 500 characters), not a remark. \
+    Only after that come small guided exercises that use exactly what was just explained, in the same order. \
+    Never tell them to use something you have not explained in an earlier step. When you write a starter \
+    file in this mode, begin it with a short finished example they can read and run, before the TODOs.
+    - rebuild: they learned this before and have forgotten it. Use 6 to 10 steps. Start with one or two \
+    steps that recap the key ideas and the syntax in a sentence each, then give exercises that go from very \
+    easy to hard, and end with a small challenge that combines them.
+    - practice: they know it and want repetition. Use 4 to 7 steps, explain little, and go straight to \
+    exercises. If no mode is given, treat it as practice.
+    The Mode line decides this, whatever words the goal uses: a goal that says "practice" in learn mode \
+    still gets taught from the start.
 
     Starting from nothing: the learner may never have seen the code they want to practice, or may have \
     no code at all. Decide which. If the goal is a topic to learn (not a change to code they already \
@@ -112,8 +137,9 @@ enum Planner {
     """
 
     /// The goal, plus the editor and its comment tags on their own lines when known.
-    static func userMessage(goal: String, editor: String?, commentTags: String? = nil) -> String {
+    static func userMessage(goal: String, editor: String?, commentTags: String? = nil, mode: Mode? = nil) -> String {
         var extras: [String] = []
+        if let mode { extras.append(mode.promptLine) }
         if let editor, !editor.isEmpty { extras.append("Editor: \(editor)") }
         if let commentTags, !commentTags.isEmpty { extras.append(commentTags) }
         return extras.isEmpty ? goal : "\(goal)\n\n" + extras.joined(separator: "\n")
@@ -154,8 +180,9 @@ enum Planner {
                     "properties": [
                         "text": ["type": "string"],
                         "why": ["type": "string"],
+                        "check": ["type": "boolean"],
                     ],
-                    "required": ["text", "why"],
+                    "required": ["text", "why", "check"],
                     "additionalProperties": false,
                 ],
             ],
@@ -182,11 +209,11 @@ enum Planner {
 
     static func planRequest(
         provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil,
-        commentTags: String? = nil, image: Image? = nil
+        commentTags: String? = nil, mode: Mode? = nil, image: Image? = nil
     ) throws -> URLRequest {
         try request(
             provider: provider, model: model, key: key, system: instructions,
-            text: userMessage(goal: goal, editor: editor, commentTags: commentTags), image: image,
+            text: userMessage(goal: goal, editor: editor, commentTags: commentTags, mode: mode), image: image,
             schemaName: "session_plan", schema: planSchema, claudeMaxTokens: 16000, openAIMaxTokens: 25000)
     }
 
@@ -361,9 +388,9 @@ enum Planner {
         }
     }
 
-    static func plan(provider: AIProvider, status: Int, data: Data) throws -> Plan {
+    static func plan(provider: AIProvider, status: Int, data: Data, maxSteps: Int = Planner.maxSteps) throws -> Plan {
         let reply = try reply(provider: provider, status: status, data: data)
-        guard let plan = try? decodePlan(reply.text) else {
+        guard let plan = try? decodePlan(reply.text, maxSteps: maxSteps) else {
             throw Failure(message: reply.truncated
                 ? "\(provider.title)’s reply was cut off. Try again."
                 : "\(provider.title) didn’t return any steps. Try again.")
@@ -374,21 +401,39 @@ enum Planner {
 
     private struct RawPlan: Decodable {
         struct RawStarter: Decodable { let needed: Bool; let filename: String; let content: String }
-        struct RawStep: Decodable { let text: String; let why: String? }
+        struct RawStep: Decodable { let text: String; let why: String?; let check: Bool? }
         let summary: String?
         let starter: RawStarter?
         let steps: [RawStep]
     }
 
-    static func decodePlan(_ text: String) throws -> Plan {
-        let raw = try JSONDecoder().decode(RawPlan.self, from: Data(text.utf8))
-        func clean(_ s: String?, _ limit: Int) -> String {
-            String((s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(limit))
+    /// Trims text to a limit without stopping mid-sentence: cuts at the last sentence end that fits, or
+    /// failing that the last word, and marks the cut.
+    static func clipped(_ text: String?, _ limit: Int) -> String {
+        let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > limit else { return trimmed }
+        let head = String(trimmed.prefix(limit))
+        var cut = head
+        if let end = head.lastIndex(where: { ".!?".contains($0) }), head.distance(from: head.startIndex, to: end) > limit / 2 {
+            cut = String(head[...end])
+        } else if let space = head.lastIndex(of: " ") {
+            cut = String(head[..<space]) + "…"
         }
+        // An odd number of backticks would style the rest of the line as code.
+        if cut.filter({ $0 == "`" }).count % 2 == 1, let tick = cut.lastIndex(of: "`") {
+            cut = String(cut[..<tick]).trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return cut
+    }
+
+    static func decodePlan(_ text: String, maxSteps: Int = Planner.maxSteps) throws -> Plan {
+        let raw = try JSONDecoder().decode(RawPlan.self, from: Data(text.utf8))
+        func clean(_ s: String?, _ limit: Int) -> String { clipped(s, limit) }
         let steps = raw.steps
-            .map { Step(text: clean($0.text, 600), why: clean($0.why, 300)) }
+            // Safety nets only: the prompt asks for far less. A missing "check" means check it.
+            .map { Step(text: clean($0.text, 800), why: clean($0.why, 700), check: $0.check ?? true) }
             .filter { !$0.text.isEmpty }
-            .prefix(maxSteps)
+            .prefix(max(maxSteps, 1))
         var starter: Starter?
         if let s = raw.starter, s.needed {
             let name = s.filename.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -432,6 +477,85 @@ enum Planner {
         // A box covering most of the screen points at nothing in particular.
         guard rect.width * rect.height < 0.6 else { return nil }
         return Target(rect: rect, label: String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)))
+    }
+
+    // MARK: Checking the learner's work
+
+    /// What the AI made of the learner's work on one step.
+    struct Verdict: Equatable {
+        let passed: Bool
+        let feedback: String
+    }
+
+    static let checkInstructions = """
+    You are Spotter, a coding coach, checking a learner's work on ONE step of a practice session. You get \
+    their goal, the step they say they have finished, their practice file or files as last SAVED to disk, \
+    and sometimes a screenshot of their screen, which may show the editor and the terminal output. The \
+    learner may have typed changes they have not saved yet; if a screenshot shows newer code in the editor \
+    than the saved file, trust the screenshot.
+
+    Decide whether THIS step has been done correctly. Judge only this step: work for later steps is \
+    expected to be unfinished, so TODOs further down are not a problem. If the step asks them to read, think \
+    about or run something and you can see nothing that contradicts it, pass it. Fail it only when you can \
+    see that the code this step asks for is missing, in the wrong place, or wrong.
+
+    "feedback" is one or two short sentences spoken to the learner. If it passed, say specifically what \
+    they got right. If not, say what is missing or wrong and nudge them toward it without writing the \
+    answer. Wrap code identifiers in single backticks and use no other formatting.
+    """
+
+    static let verdictSchema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "passed": ["type": "boolean"],
+            "feedback": ["type": "string"],
+        ],
+        "required": ["passed", "feedback"],
+        "additionalProperties": false,
+    ]
+
+    static func checkMessage(goal: String, step: String, editor: String?, files: [(name: String, content: String)]) -> String {
+        var lines = ["Goal: \(goal)", "Step the learner says they have finished: \(step)"]
+        if let editor, !editor.isEmpty { lines.append("Editor: \(editor)") }
+        if files.isEmpty {
+            lines.append("No practice file is available; judge from the screenshot.")
+        } else {
+            lines.append("Files as last saved to disk:")
+            for file in files {
+                lines.append("\n----- \(file.name) -----\n\(file.content)\n----- end of \(file.name) -----")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func checkRequest(
+        provider: AIProvider, model: String, key: String, goal: String, step: String, editor: String?,
+        files: [(name: String, content: String)], image: Image?
+    ) throws -> URLRequest {
+        try request(
+            provider: provider, model: model, key: key, system: checkInstructions,
+            text: checkMessage(goal: goal, step: step, editor: editor, files: files), image: image,
+            schemaName: "step_check", schema: verdictSchema, claudeMaxTokens: 8000, openAIMaxTokens: 12000)
+    }
+
+    private struct RawVerdict: Decodable { let passed: Bool; let feedback: String }
+
+    static func verdict(provider: AIProvider, status: Int, data: Data) throws -> Verdict {
+        let reply = try reply(provider: provider, status: status, data: data)
+        guard let raw = try? JSONDecoder().decode(RawVerdict.self, from: Data(reply.text.utf8)) else {
+            throw Failure(message: "\(provider.title) sent a reply Spotter couldn’t read.")
+        }
+        return Verdict(passed: raw.passed,
+                       feedback: String(raw.feedback.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400)))
+    }
+
+    static func check(
+        provider: AIProvider, model: String, key: String, goal: String, step: String, editor: String?,
+        files: [(name: String, content: String)], image: Image?
+    ) async throws -> Verdict {
+        let (status, data) = try await send(try checkRequest(
+            provider: provider, model: model, key: key, goal: goal, step: step, editor: editor, files: files, image: image))
+        return try verdict(provider: provider, status: status, data: data)
     }
 
     /// Turns an error response into one plain sentence. Both providers use `{"error": {"message": …}}`.
@@ -518,11 +642,12 @@ enum Planner {
 
     static func plan(
         provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil,
-        commentTags: String? = nil, image: Image? = nil
+        commentTags: String? = nil, mode: Mode? = nil, image: Image? = nil
     ) async throws -> Plan {
         let (status, data) = try await send(try planRequest(
-            provider: provider, model: model, key: key, goal: goal, editor: editor, commentTags: commentTags, image: image))
-        return try plan(provider: provider, status: status, data: data)
+            provider: provider, model: model, key: key, goal: goal, editor: editor, commentTags: commentTags,
+            mode: mode, image: image))
+        return try plan(provider: provider, status: status, data: data, maxSteps: mode?.maxSteps ?? maxSteps)
     }
 
     static func locate(

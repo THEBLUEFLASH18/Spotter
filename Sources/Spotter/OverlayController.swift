@@ -270,6 +270,11 @@ final class OverlayController: NSObject, NSApplicationDelegate {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
+        if session.phase == .idle, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           let index = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3].firstIndex(of: Int(event.keyCode)) {
+            session.mode = Mode.allCases[index]
+            return true
+        }
         switch Int(event.keyCode) {
         case kVK_Escape:
             session.escape()
