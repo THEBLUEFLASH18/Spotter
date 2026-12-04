@@ -134,3 +134,63 @@ struct GoalField: View {
         .lineLimit(1)
     }
 }
+
+/// Quiet: the single mint dot.
+struct GlowDot: View {
+    var pulsing = false
+
+    var body: some View {
+        Circle()
+            .fill(Theme.glow)
+            .frame(width: 8, height: 8)
+            .shadow(color: Theme.mint.opacity(0.6), radius: 5)
+            .modifier(Pulse(active: pulsing, period: 1.4))
+    }
+}
+
+/// Quiet thinking: a slow light sweep along the bar's bottom edge.
+struct SweepLine: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            GeometryReader { geo in
+                let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
+                LinearGradient(
+                    colors: [.clear, Theme.mint, Theme.cyan, .clear],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(width: 300)
+                .offset(x: -300 + (geo.size.width + 300) * t)
+            }
+        }
+        .frame(height: 1)
+        .clipped()
+    }
+}
+
+/// Behind-window blur for the Quiet glass bar.
+struct GlassBackground: View {
+    @Environment(\.isSnapshot) private var isSnapshot
+
+    var body: some View {
+        if isSnapshot {
+            Theme.glassStrong
+        } else {
+            ZStack {
+                VisualEffect()
+                Theme.glass
+            }
+        }
+    }
+
+    private struct VisualEffect: NSViewRepresentable {
+        func makeNSView(context: Context) -> NSVisualEffectView {
+            let view = NSVisualEffectView()
+            view.material = .hudWindow
+            view.blendingMode = .behindWindow
+            view.state = .active
+            view.appearance = NSAppearance(named: .vibrantDark)
+            return view
+        }
+        func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    }
+}

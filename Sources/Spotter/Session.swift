@@ -1,6 +1,20 @@
 import Foundation
 import SwiftUI
 
+/// The visual styles from the design file. Chosen in Settings.
+enum Direction: String, CaseIterable, Identifiable {
+    case signal  // bold edge, wide bar with gradient stroke
+    case quiet   // thin edge, compact glass bar
+
+    var id: String { rawValue }
+    var title: String { self == .signal ? "Signal" : "Quiet" }
+    var blurb: String {
+        self == .signal
+            ? "Unmistakably on. Bold edge, wide bar, glowing Next."
+            : "The coach in the corner of your eye. Thin edge, compact glass bar."
+    }
+}
+
 enum Phase: Equatable {
     case idle
     case thinking
@@ -9,6 +23,9 @@ enum Phase: Equatable {
 
 @MainActor
 final class Session: ObservableObject {
+    @Published var direction: Direction {
+        didSet { UserDefaults.standard.set(direction.rawValue, forKey: "direction") }
+    }
     @Published var goal = ""
     @Published var phase: Phase = .idle
     @Published var steps: [String] = []
@@ -18,7 +35,9 @@ final class Session: ObservableObject {
     var onDismiss: () -> Void = {}
     private var planning: Task<Void, Never>?
 
-    init(goal: String = "", phase: Phase = .idle) {
+    init(direction: Direction? = nil, goal: String = "", phase: Phase = .idle) {
+        let saved = UserDefaults.standard.string(forKey: "direction").flatMap(Direction.init(rawValue:))
+        self.direction = direction ?? saved ?? .signal
         self.goal = goal
         self.phase = phase
         if case .step = phase { steps = Session.placeholderSteps }

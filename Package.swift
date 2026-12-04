@@ -4,7 +4,19 @@ import PackageDescription
 let package = Package(
     name: "Spotter",
     platforms: [.macOS(.v14)],
+    dependencies: [
+        // In-app updates. Feed and downloads live in the public Spotter-releases repository.
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0")
+    ],
     targets: [
-        .executableTarget(name: "Spotter", path: "Sources/Spotter")
+        .executableTarget(
+            name: "Spotter",
+            dependencies: [.product(name: "Sparkle", package: "Sparkle")],
+            path: "Sources/Spotter",
+            linkerSettings: [
+                // Lets the binary find Sparkle.framework inside Spotter.app/Contents/Frameworks.
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
+            ]
+        )
     ]
 )

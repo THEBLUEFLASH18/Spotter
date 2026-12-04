@@ -15,15 +15,24 @@ enum Snapshot {
         ]
         let sheet = VStack(spacing: 24) {
             ForEach(phases, id: \.0) { name, text, phase in
-                tile(label: name, session: Session(goal: text, phase: phase))
+                HStack(spacing: 24) {
+                    ForEach(Direction.allCases) { direction in
+                        tile(label: "\(direction.title) · \(name)",
+                             session: Session(direction: direction, goal: text, phase: phase))
+                    }
+                }
             }
         }
         .padding(24)
         .background(Color(hex: 0xE9E7E2))
         .environment(\.isSnapshot, true)
 
-        let renderer = ImageRenderer(content: sheet)
+        let renderer = ImageRenderer(content: AnyView(sheet))
         renderer.scale = 0.75
+        if CommandLine.arguments.contains("--settings") {
+            renderer.content = AnyView(SettingsView(updater: nil).environmentObject(Session(direction: .signal)))
+            renderer.scale = 1
+        }
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])

@@ -22,7 +22,8 @@ final class HotKey {
             return noErr
         }, 1, &spec, nil, &handler)
         let id = EventHotKeyID(signature: OSType(0x5350_5452), id: 1) // "SPTR"
-        RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &ref)
+        let status = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &ref)
+        if status != noErr { NSLog("Spotter: could not register the global shortcut (%d)", status) }
     }
 }
 
@@ -36,18 +37,22 @@ final class OverlayController: NSObject, NSApplicationDelegate {
     private var hotKey: HotKey?
     private var keyMonitor: Any?
     private var visible = false
+    private var settingsWindow: NSWindow?
+    private var updater: Updater?
 
     /// Transparent margin around the bar so its glow isn't clipped by the window.
     private let glowMargin: CGFloat = 90
     private let panelSize = NSSize(width: 900, height: 440)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Updater.isAvailable { updater = Updater() }
         buildWindows()
         buildStatusItem()
         session.onDismiss = { [weak self] in self?.hide() }
 
-        // Control-Option-Space toggles the overlay from anywhere.
-        hotKey = HotKey(keyCode: kVK_Space, modifiers: controlKey | optionKey) { [weak self] in
+        // Control-Option-S toggles the overlay from anywhere. (Control-Option-Space is taken
+        // by macOS for switching keyboard input sources.)
+        hotKey = HotKey(keyCode: kVK_ANSI_S, modifiers: controlKey | optionKey) { [weak self] in
             self?.toggle()
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -162,15 +167,44 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         statusItem.button?.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "Spotter")
 
         let menu = NSMenu()
-        let toggleItem = NSMenuItem(title: "Show or Hide Spotter", action: #selector(toggleFromMenu), keyEquivalent: " ")
+        let toggleItem = NSMenuItem(title: "Show or Hide Spotter", action: #selector(toggleFromMenu), keyEquivalent: "s")
         toggleItem.keyEquivalentModifierMask = [.control, .option]
         toggleItem.target = self
         menu.addItem(toggleItem)
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        if updater != nil {
+            let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+            updateItem.target = self
+            menu.addItem(updateItem)
+        }
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Spotter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
     }
 
     @objc private func toggleFromMenu() { toggle() }
+
+    @objc private func checkForUpdates() { updater?.checkForUpdates() }
+
+    @objc private func openSettings() {
+        if settingsWindow == nil {
+            let window = NSWindow(contentRect: .zero,
+                                  styleMask: [.titled, .closable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.title = "Spotter Settings"
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = NSColor(Theme.ink)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: SettingsView(updater: updater).environmentObject(session))
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
 
 }
