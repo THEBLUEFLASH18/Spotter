@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/spotter-design-system-f775574d-386e-43ca-a16c-d5e269a04dd3/tokens/typography.css">
+<link rel="stylesheet" href="_ds/spotter-design-system-f775574d-386e-43ca-a16c-d5e269a04dd3/tokens/colors.css">
+<link rel="stylesheet" href="_ds/spotter-design-system-f775574d-386e-43ca-a16c-d5e269a04dd3/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/spotter-design-system-f775574d-386e-43ca-a16c-d5e269a04dd3/styles.css">
+<script src="_ds/spotter-design-system-f775574d-386e-43ca-a16c-d5e269a04dd3/_ds_bundle.js"></script>
+</helmet>
+<div style="width:1540px;height:1010px;padding:14px;box-sizing:border-box;background:#050608;border-radius:26px;box-shadow:0 0 0 1px #23272E,0 30px 80px rgba(0,0,0,.35)">
+<div style="position:relative;width:1512px;height:982px;border-radius:12px;overflow:hidden;background:var(--ed-bg);font-family:var(--font-ui)">
+<div style="position:absolute;inset:32px 0 0 0;display:flex;flex-direction:column;background:var(--ed-bg)">
+<div style="height:38px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--ed-bar);border-bottom:1px solid var(--ed-line)">
+<span style="width:12px;height:12px;border-radius:50%;background:#3A414C"></span><span style="width:12px;height:12px;border-radius:50%;background:#3A414C"></span><span style="width:12px;height:12px;border-radius:50%;background:#3A414C"></span>
+<div style="flex:1;text-align:center;font-size:12px;color:var(--slate-2)">{{ file }} — clinic-practice</div>
+</div>
+<div style="flex:1;display:flex;min-height:0">
+<div style="width:48px;flex:none;background:var(--ed-bar);border-right:1px solid var(--ed-line);display:flex;flex-direction:column;align-items:center;gap:22px;padding-top:16px">
+<span style="width:18px;height:20px;border:1.5px solid #C9C6BF;border-radius:4px"></span>
+<span style="width:18px;height:18px;border:1.5px solid #4A5260;border-radius:50%"></span>
+<span style="width:18px;height:18px;border:1.5px solid #4A5260;border-radius:4px;transform:rotate(45deg) scale(.8)"></span>
+<span style="width:18px;height:18px;border:1.5px solid #4A5260;border-radius:4px"></span>
+</div>
+<div data-region="files" style="width:248px;flex:none;background:var(--ed-side);border-right:1px solid var(--ed-line);padding-top:12px;display:flex;flex-direction:column">
+<div style="font-size:11px;letter-spacing:.08em;color:var(--slate-2);padding:0 16px 10px">EXPLORER</div>
+<div style="display:flex;align-items:center;gap:8px;height:26px;padding-left:14px;font-size:13px;font-weight:600;color:#A9AEB8"><span style="color:#6B7383;font-size:10px">▾</span>clinic-practice</div>
+<div style="display:flex;align-items:center;gap:8px;height:26px;padding-left:30px;font-size:13px;color:#A9AEB8"><span style="width:8px;height:8px;border-radius:2px;background:#86B6CC;opacity:.6"></span>main.py</div>
+<div style="display:flex;align-items:center;gap:8px;height:26px;padding-left:30px;font-size:13px;color:var(--paper);background:#1A2029"><span style="width:8px;height:8px;border-radius:2px;background:#86B6CC"></span>patients.py</div>
+<div style="display:flex;align-items:center;gap:8px;height:26px;padding-left:30px;font-size:13px;color:#A9AEB8"><span style="width:8px;height:8px;border-radius:2px;background:#86B6CC;opacity:.6"></span>appointments.py</div>
+<div style="display:flex;align-items:center;gap:8px;height:26px;padding-left:30px;font-size:13px;color:#A9AEB8"><span style="width:8px;height:8px;border-radius:2px;background:#9BB08A;opacity:.7"></span>test_patients.py</div>
+<div style="display:flex;align-items:center;gap:8px;height:26px;padding-left:30px;font-size:13px;color:#A9AEB8"><span style="color:#6B7383;font-size:10px">▸</span>data</div>
+<div style="display:flex;align-items:center;gap:8px;height:26px;padding-left:30px;font-size:13px;color:#A9AEB8"><span style="width:8px;height:8px;border-radius:2px;background:#58616F"></span>README.md</div>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;min-width:0">
+<div style="height:36px;flex:none;display:flex;background:var(--ed-bar);border-bottom:1px solid var(--ed-line)">
+<div style="display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--ed-bg);font-size:13px;color:var(--paper);border-right:1px solid var(--ed-line)"><span style="width:8px;height:8px;border-radius:2px;background:#86B6CC"></span>{{ file }}</div>
+<div style="display:flex;align-items:center;gap:8px;padding:0 16px;font-size:13px;color:#6B7383;border-right:1px solid var(--ed-line)">main.py</div>
+</div>
+<div data-region="code" style="flex:1;position:relative;padding-top:10px;font-family:var(--font-mono);font-size:14px;line-height:24px;overflow:hidden">
+<sc-for list="{{ lines }}" as="ln" hint-placeholder-count="28">
+<div style="display:flex;white-space:pre;height:24px"><span style="width:56px;flex:none;box-sizing:border-box;text-align:right;padding-right:22px;color:var(--ed-gutter)">{{ ln.n }}</span><span style="color:var(--syn-fn)"><sc-for list="{{ ln.t }}" as="t" hint-placeholder-count="1"><span style="color:{{ t.c }}">{{ t.s }}</span></sc-for></span></div>
+</sc-for>
+</div>
+<div data-region="status" style="height:26px;flex:none;display:flex;align-items:center;gap:18px;padding:0 12px;background:var(--ed-bar);border-top:1px solid var(--ed-line);font-size:12px;color:#7A8291">
+<span>main</span><span>Python 3.12</span><div style="flex:1"></div><span>Ln 21, Col 9</span><span>UTF-8</span>
+</div>
+</div>
+</div>
+</div>
+<div style="position:absolute;inset:0 0 auto 0;height:32px;display:flex;align-items:center;gap:20px;padding:0 18px;font-size:13px;color:#D8D5CE;background:rgba(12,14,18,.92)">
+<b style="font-weight:600">Editor</b><span>File</span><span>Edit</span><span>Selection</span><span>View</span><span>Go</span><span>Run</span>
+<div style="flex:1"></div>
+<span style="position:relative;width:14px;height:14px;border-radius:50%;border:1.5px solid #D8D5CE;box-sizing:border-box;display:flex;align-items:center;justify-content:center"><span style="width:4px;height:4px;border-radius:50%;background:#D8D5CE"></span></span>
+<span style="width:22px;height:11px;border:1.2px solid #D8D5CE;border-radius:3px;box-sizing:border-box;padding:1.5px;display:flex"><span style="width:60%;background:#D8D5CE;border-radius:1px"></span></span>
+<span>Fri 4 Dec 9:41</span>
+</div>
+<div style="position:absolute;top:0;left:50%;transform:translateX(-50%);width:204px;height:32px;background:#000;border-radius:0 0 12px 12px;z-index:50"></div>
+{{ overlay }}
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1540,&quot;height&quot;:1010},&quot;file&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;patients.py&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;code&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;string&quot;},&quot;children&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;ReactNode&quot;}}">
+class Component extends DCLogic {
+  renderVals() {
+    const CODE = `from dataclasses import dataclass
+from datetime import date
+
+
+@dataclass
+class Patient:
+    name: str
+    birth_date: date
+    allergies: list[str]
+
+
+def age(patient: Patient, today: date) -> int:
+    years = today.year - patient.birth_date.year
+    if (today.month, today.day) < (patient.birth_date.month, patient.birth_date.day):
+        years -= 1
+    return years
+
+
+def has_allergy(patient: Patient, drug: str) -> bool:
+    # TODO: make this case-insensitive
+    return drug in patient.allergies
+
+
+patients = [
+    Patient("Ana Ruiz", date(1988, 3, 14), ["penicillin"]),
+    Patient("Ben Okafor", date(1975, 11, 2), []),
+]
+
+for p in patients:
+    print(p.name, age(p, date.today()))`;
+    const RX = /(#.*$)|("[^"]*")|(@\w+)|\b(from|import|class|def|return|if|for|in|and|or|not)\b|\b(str|int|bool|list|date|print|dataclass)\b|\b(\d+)\b/g;
+    const lines = (this.props.code || CODE).split('\n').map((line, i) => {
+      const t = []; let last = 0;
+      line.replace(RX, (m, com, str, dec, kw, ty, num, idx) => {
+        if (idx > last) t.push({ s: line.slice(last, idx), c: 'var(--syn-fn)' });
+        t.push({ s: m, c: `var(--syn-${com ? 'com' : str ? 'str' : dec ? 'dec' : kw ? 'kw' : ty ? 'type' : 'num'})` });
+        last = idx + m.length; return m;
+      });
+      if (last < line.length) t.push({ s: line.slice(last), c: 'var(--syn-fn)' });
+      if (!t.length) t.push({ s: ' ', c: 'inherit' });
+      return { n: i + 1, t };
+    });
+    return { lines, file: this.props.file ?? 'patients.py', overlay: this.props.children };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+:root{
+--ink:#0E1116;--ink-2:#141922;--ink-3:#1B212B;--ink-4:#252C38;
+--paper:#F5F3EE;--slate:#8A93A3;--slate-2:#5E6676;
+--mint:#3EF2B0;--cyan:#2BC4FF;--amber:#FFB84D;--rose:#FF6B7A;
+--glow:linear-gradient(90deg,var(--mint),var(--cyan));
+--glow-soft:rgba(62,242,176,.22);--glow-cyan-soft:rgba(43,196,255,.18);
+--line:rgba(245,243,238,.10);--line-2:rgba(245,243,238,.16);
+--glass:rgba(20,25,34,.74);--glass-strong:rgba(14,17,22,.88);
+--scrim:rgba(6,8,11,.62);
+--text-1:var(--paper);--text-2:var(--slate);--text-3:var(--slate-2);
+--text-on-glow:var(--ink);--accent:var(--mint);--hint:var(--amber);--streak:var(--amber);
+--ed-bg:#12161C;--ed-side:#0F1318;--ed-bar:#0C0F13;--ed-line:#1C222A;--ed-gutter:#4A5260;
+--syn-kw:#B9A3E3;--syn-str:#D8BE86;--syn-num:#E59F78;--syn-com:#58616F;--syn-type:#86B6CC;--syn-fn:#DAD6CE;--syn-dec:#9BB08A;
+}

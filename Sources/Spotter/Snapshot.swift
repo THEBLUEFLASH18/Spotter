@@ -1,0 +1,48 @@
+import AppKit
+import SwiftUI
+
+/// `Spotter --snapshot out.png` renders every state to one
+/// image, so the look can be checked without screen-recording permission.
+@MainActor
+enum Snapshot {
+    static func write(to path: String) -> Bool {
+        let goal = "Make my allergy check ignore capital letters"
+        let phases: [(String, String, Phase)] = [
+            ("Activated", "", .idle),
+            ("Typing", goal, .idle),
+            ("Thinking", goal, .thinking),
+            ("Step", goal, .step(1)),
+        ]
+        let sheet = VStack(spacing: 24) {
+            ForEach(phases, id: \.0) { name, text, phase in
+                tile(label: name, session: Session(goal: text, phase: phase))
+            }
+        }
+        .padding(24)
+        .background(Color(hex: 0xE9E7E2))
+        .environment(\.isSnapshot, true)
+
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 0.75
+        guard let image = renderer.nsImage,
+              let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: path))) != nil
+    }
+
+    private static func tile(label: String, session: Session) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.system(size: 15, weight: .medium)).foregroundStyle(Color(hex: 0x3B4048))
+            ZStack(alignment: .top) {
+                Color(hex: 0x12161C)
+                Color(hex: 0x0C0E12).frame(height: 32)
+                EdgeGlowView()
+                CoachBar().padding(.top, 44)
+            }
+            .frame(width: 860, height: 270)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .environmentObject(session)
+        }
+    }
+}

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="576" viewBox="0 0 192 96" fill="none" stroke="#F5F3EE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="192" height="96" fill="#0E1116" stroke="none"/>
+  <g id="learn" transform="translate(12 12)">
+    <path d="M12 6 Q7 3 2 5 V19 Q7 17 12 20 Q17 17 22 19 V5 Q17 3 12 6 V20"/>
+    <path stroke="#3EF2B0" d="M5.5 9 Q7 8.7 8.5 9.3"/>
+  </g>
+  <g id="practice" transform="translate(60 12)">
+    <g transform="rotate(-45 12 12)">
+      <path d="M2 12 H4 M20 12 H22"/>
+      <rect x="4" y="6" width="4" height="12" rx="1.5"/>
+      <rect x="16" y="6" width="4" height="12" rx="1.5"/>
+      <path stroke="#3EF2B0" d="M9 12 H15"/>
+    </g>
+  </g>
+  <g id="review" transform="translate(108 12)">
+    <path d="M7 3 H17 M5 6.5 H19"/>
+    <rect x="2.5" y="10" width="19" height="11.5" rx="2"/>
+    <path stroke="#3EF2B0" d="M9.5 15.8 L11.3 17.5 L14.7 14"/>
+  </g>
+  <g id="hint" transform="translate(156 12)">
+    <path d="M9 17 C9 14 5 13 5 9 A7 7 0 1 1 19 9 C19 13 15 14 15 17 Z M10 21 H14"/>
+    <path stroke="#3EF2B0" d="M9.7 9.5 L12 11.8 L14.3 9.5"/>
+  </g>
+  <g id="submit" transform="translate(12 60)">
+    <path d="M2 10 L22 2 L14 22 L10.5 13.5 Z M10.5 13.5 L14 10"/>
+    <path stroke="#3EF2B0" d="M15 9 L18 6"/>
+  </g>
+  <g id="terminal" transform="translate(60 60)">
+    <rect x="2" y="4" width="20" height="16" rx="2.5"/>
+    <path d="M6.5 9 L9.5 12 L6.5 15"/>
+    <path stroke="#3EF2B0" d="M13 15 H17"/>
+  </g>
+  <g id="streak" transform="translate(108 60)">
+    <path d="M12 22 C7.5 22 4 18.7 4 14.1 C4 9.4 10 7.6 10.4 2 C14.2 4.7 15.7 7.5 15.1 11 C16.5 10.7 17.7 9.4 18 8 C19.5 10 20 12 20 14.1 C20 18.7 16.5 22 12 22 Z"/>
+    <path stroke="#3EF2B0" d="M8.6 15 C8.7 16.7 9.7 17.8 11.1 18.1"/>
+  </g>
+  <g id="settings" transform="translate(156 60)">
+    <path d="M19.07 9.07 19.42 10.15 21.88 10.44 21.88 13.56 19.42 13.85 19.07 14.93 18.56 15.94 20.09 17.88 17.88 20.09 15.94 18.56 14.93 19.07 13.85 19.42 13.56 21.88 10.44 21.88 10.15 19.42 9.07 19.07 8.06 18.56 6.12 20.09 3.91 17.88 5.44 15.94 4.93 14.93 4.58 13.85 2.12 13.56 2.12 10.44 4.58 10.15 4.93 9.07 5.44 8.06 3.91 6.12 6.12 3.91 8.06 5.44 9.07 4.93 10.15 4.58 10.44 2.12 13.56 2.12 13.85 4.58 14.93 4.93 15.94 5.44 17.88 3.91 20.09 6.12 18.56 8.06 Z"/>
+    <circle stroke="#3EF2B0" cx="12" cy="12" r="2.8"/>
+  </g>
+</svg>
