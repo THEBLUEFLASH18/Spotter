@@ -3,11 +3,6 @@ import AppKit
 /// Saves a starter file the AI wrote and opens it in the learner's editor.
 /// The file name and content come from a model, so both are checked before anything touches the disk.
 enum PracticeFiles {
-    /// Visible in Finder, and outside the folders macOS guards with permission prompts.
-    static var root: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Spotter Practice", isDirectory: true)
-    }
-
     static let maxBytes = 200_000
 
     /// Plain source and text files only: nothing that runs when double-clicked.
@@ -50,8 +45,9 @@ enum PracticeFiles {
         return slug.isEmpty ? formatter.string(from: date) : "\(formatter.string(from: date)) \(slug)"
     }
 
-    /// Writes the starter into its own session folder and returns (folder, file). Never overwrites.
-    static func write(_ starter: Planner.Starter, goal: String, in root: URL = PracticeFiles.root) throws -> (folder: URL, file: URL) {
+    /// Writes the starter into its own subfolder of the learner's practice folder and returns (folder, file).
+    /// Never overwrites.
+    static func write(_ starter: Planner.Starter, goal: String, in root: URL) throws -> (folder: URL, file: URL) {
         let data = Data(starter.content.utf8)
         guard !data.isEmpty, data.count <= maxBytes else {
             throw Planner.Failure(message: "The practice file was empty or too large to save.")

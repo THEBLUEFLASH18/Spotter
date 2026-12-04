@@ -130,7 +130,7 @@ private struct StylePreview: View {
 
             HStack(spacing: signal ? 8 : 7) {
                 if signal {
-                    SpotMark().scaleEffect(0.5).frame(width: 12, height: 12)
+                    SpotMark().scaleEffect(0.66).frame(width: 12, height: 12)
                 } else {
                     Circle().fill(Theme.glow).frame(width: 5, height: 5)
                 }
@@ -306,6 +306,7 @@ private struct AISection: View {
 
             EditorRow()
             ScreenRow()
+            PracticeRow()
         }
         .onChange(of: ai.provider) {
             stopTest()
@@ -471,5 +472,27 @@ private struct ScreenRow: View {
             return "macOS hasn’t allowed it yet. Turn on Spotter under Screen & System Audio Recording, then quit and reopen Spotter."
         }
         return "On. A screenshot of your screen (without Spotter’s own windows) is sent to \(ai.provider.company) when a session starts and at each step. Needs an API key."
+    }
+}
+
+/// Where practice files are kept: one main folder, with a subfolder per practice item.
+private struct PracticeRow: View {
+    @EnvironmentObject var practice: PracticeSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Practice folder")
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+            PracticeFolderField()
+            Text(practice.folder != nil
+                ? "Each practice item Spotter creates becomes a subfolder of \(practice.displayPath). Paste a new path to change it."
+                : (practice.path.isEmpty ? PracticeSettings.instructions : "Spotter can no longer use \(practice.displayPath). " + PracticeSettings.instructions))
+                .font(Theme.ui(12))
+                .foregroundStyle(practice.folder == nil && !practice.path.isEmpty ? Theme.amber : Theme.slate2)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 4)
     }
 }

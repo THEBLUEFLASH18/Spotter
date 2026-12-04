@@ -51,10 +51,10 @@ struct SpotMark: View {
             Circle().strokeBorder(Theme.glowDiagonal, lineWidth: 2)
             Circle()
                 .fill(Theme.mint)
-                .frame(width: 10, height: 10)
+                .frame(width: 8, height: 8)
                 .shadow(color: Theme.mint.opacity(0.8), radius: 4)
         }
-        .frame(width: 24, height: 24)
+        .frame(width: 18, height: 18)
         .modifier(Pulse(active: pulsing, period: 1.2))
     }
 }

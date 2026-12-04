@@ -62,6 +62,8 @@ final class Session: ObservableObject {
     var ai: AISettings?
     /// Which editor the learner uses, passed to the AI so steps can fit it.
     var editors: EditorSettings?
+    /// Where practice files are saved.
+    var practice: PracticeSettings?
     /// Takes a screenshot sized for the given model limits. Set by the window controller.
     var capture: (((edge: Int, tokens: Int)) async throws -> Planner.Image)?
     /// Who is planning the current session: a provider name, or nil for sample steps.
@@ -173,8 +175,11 @@ final class Session: ObservableObject {
     /// Saves the practice file, opens it in the editor, and moves on to the first step.
     func createStarter() {
         guard phase == .starter, let starter else { return }
+        // No practice folder yet: take whatever has been pasted, or stay here until one is given.
+        if practice?.folder == nil, practice?.saveDraft() != true { return }
+        guard let root = practice?.folder else { return }
         do {
-            let saved = try PracticeFiles.write(starter, goal: trimmedGoal)
+            let saved = try PracticeFiles.write(starter, goal: trimmedGoal, in: root)
             starterFile = saved.file
             PracticeFiles.open(folder: saved.folder, file: saved.file, editorApp: editors?.appURL)
             // Give the editor a moment to open the file before looking at the screen.
@@ -186,6 +191,7 @@ final class Session: ObservableObject {
 
     func skipStarter() {
         guard phase == .starter else { return }
+        practice?.reset()
         show(step: 0)
     }
 
@@ -272,6 +278,7 @@ final class Session: ObservableObject {
     func finish() {
         planning?.cancel()
         clearPointer()
+        practice?.reset()
         active = nil
         phase = .idle
         goal = ""

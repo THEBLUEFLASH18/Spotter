@@ -412,3 +412,73 @@ final class TeachingTests: XCTestCase {
         }
     }
 }
+
+final class PracticeFolderTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("spotter folder \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    private func resolved(_ text: String) -> String? {
+        if case .success(let url) = PracticeSettings.resolve(text) { return url.path }
+        return nil
+    }
+
+    func testAcceptsThePathHoweverItWasCopied() {
+        let path = folder.standardizedFileURL.path
+        XCTAssertEqual(resolved(path), path)
+        XCTAssertEqual(resolved("  \(path)\n"), path, "stray spaces and a newline")
+        XCTAssertEqual(resolved("'\(path)'"), path, "quoted")
+        XCTAssertEqual(resolved("\"\(path)\""), path)
+        XCTAssertEqual(resolved(path.replacingOccurrences(of: " ", with: "\\ ")), path, "Terminal-style escaped spaces")
+        XCTAssertEqual(resolved(folder.absoluteString), path, "a file:// link")
+        XCTAssertEqual(resolved(path + "/"), path, "trailing slash")
+    }
+
+    func testExpandsTilde() {
+        XCTAssertEqual(resolved("~"), FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path)
+    }
+
+    func testRejectsWhatIsNotAUsableFolder() throws {
+        func message(_ text: String) -> String? {
+            if case .failure(let failure) = PracticeSettings.resolve(text) { return failure.message }
+            return nil
+        }
+        XCTAssertNotNil(message(""))
+        XCTAssertNotNil(message("   "))
+        XCTAssertTrue(try XCTUnwrap(message("practice")).contains("full folder path"))
+        XCTAssertTrue(try XCTUnwrap(message(folder.path + "/missing")).contains("can’t find"))
+        let file = folder.appendingPathComponent("note.txt")
+        try Data("x".utf8).write(to: file)
+        XCTAssertTrue(try XCTUnwrap(message(file.path)).contains("is a file"))
+    }
+
+    func testPracticeItemsBecomeSubfoldersOfTheChosenFolder() throws {
+        let saved = try PracticeFiles.write(Planner.Starter(filename: "loops.py", content: "# TODO\n"), goal: "Teach me loops", in: folder)
+        XCTAssertEqual(saved.folder.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertEqual(saved.file.deletingLastPathComponent().standardizedFileURL.path, saved.folder.standardizedFileURL.path)
+    }
+}
+
+extension PracticeFolderTests {
+    func testOddFolderNamesAndShellEscapes() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-odd-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        for name in ["Bob's Code", "My Practice (new)", "R&D", "ends with quote'", "'quoted name'"] {
+            let dir = base.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let path = dir.standardizedFileURL.path
+            guard case .success(let plain) = PracticeSettings.resolve(path) else { return XCTFail("plain: \(name)") }
+            XCTAssertEqual(plain.path, path, name)
+            // The way Terminal writes it when a folder is dragged in.
+            var escaped = ""
+            for c in path { if " '()&".contains(c) { escaped.append("\\") }; escaped.append(c) }
+            guard case .success(let shell) = PracticeSettings.resolve(escaped + " ") else { return XCTFail("escaped: \(name)") }
+            XCTAssertEqual(shell.path, path, name)
+        }
+    }
+}

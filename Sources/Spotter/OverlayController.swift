@@ -77,15 +77,32 @@ final class OverlayController: NSObject, NSApplicationDelegate {
     private var updater: Updater?
     private let ai = AISettings()
     private let editors = EditorSettings()
+    private let practice = PracticeSettings()
 
     /// Transparent margin around the bar so its glow isn't clipped by the window.
     private let glowMargin: CGFloat = 90
-    private let panelSize = NSSize(width: 900, height: 520)
+    private let panelSize = NSSize(width: 760, height: 480)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if Updater.isAvailable { updater = Updater() }
         session.ai = ai
         session.editors = editors
+        session.practice = practice
+        // The overlay floats above everything, including the folder picker, so it steps down while one is open.
+        practice.willChoose = { [weak self] in
+            self?.panel.level = .normal
+            self?.edge.level = .normal
+        }
+        practice.didChoose = { [weak self] in
+            guard let self else { return }
+            let base = Int(CGWindowLevelForKey(.statusWindow))
+            self.edge.level = NSWindow.Level(rawValue: base + 1)
+            self.panel.level = NSWindow.Level(rawValue: base + 2)
+            if self.visible {
+                self.edge.orderFrontRegardless()
+                self.panel.makeKeyAndOrderFront(nil)
+            }
+        }
         NSApp.mainMenu = makeMainMenu()
         buildWindows()
         buildStatusItem()
@@ -147,6 +164,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environmentObject(session)
         .environmentObject(editors)
+        .environmentObject(practice)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host
@@ -172,7 +190,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
 
         // The bar sits 12pt under the menu bar, centred beneath the notch.
         let menuBar = max(frame.maxY - screen.visibleFrame.maxY, screen.safeAreaInsets.top, 24)
-        let barTop = frame.maxY - menuBar - 12
+        let barTop = frame.maxY - menuBar - 6
         let origin = NSPoint(x: frame.midX - panelSize.width / 2,
                              y: barTop + glowMargin - panelSize.height)
         panel.setFrame(NSRect(origin: origin, size: panelSize), display: true)
@@ -262,9 +280,6 @@ final class OverlayController: NSObject, NSApplicationDelegate {
             return true
         case kVK_Return where session.phase == .starter:
             session.createStarter()
-            return true
-        case kVK_RightArrow where session.phase == .starter:
-            session.skipStarter()
             return true
         case kVK_RightArrow, kVK_Return:
             if session.isFailed, Int(event.keyCode) == kVK_Return {
@@ -380,7 +395,18 @@ final class OverlayController: NSObject, NSApplicationDelegate {
             window.appearance = NSAppearance(named: .darkAqua)
             window.backgroundColor = NSColor(Theme.ink)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: SettingsView(updater: updater).environmentObject(session).environmentObject(ai).environmentObject(editors))
+            let content = SettingsView(updater: updater)
+                .environmentObject(session).environmentObject(ai).environmentObject(editors).environmentObject(practice)
+            // Settings is taller than a small laptop screen, so it scrolls inside a window that fits.
+            let ideal = NSHostingView(rootView: content).fittingSize
+            let room = (NSScreen.main?.visibleFrame.height ?? 800) - 60
+            let size = NSSize(width: max(ideal.width, 660), height: min(ideal.height + 24, room))
+            let host = NSHostingView(rootView: ScrollView(.vertical) { content }
+                .frame(width: size.width, height: size.height)
+                .background(Theme.ink))
+            host.sizingOptions = []
+            window.contentView = host
+            window.setContentSize(size)
             window.center()
             // Keep the title bar clear of the coach bar at the top of the screen.
             // On a small screen the clearance gives way, so the bottom never slips under the Dock.

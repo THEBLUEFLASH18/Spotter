@@ -8,3 +8,6 @@ node_modules/
 dist/
 *.xcodeproj
 .swiftpm/
+
+# Practice sessions created by Spotter while testing in this folder
+/20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]*/
