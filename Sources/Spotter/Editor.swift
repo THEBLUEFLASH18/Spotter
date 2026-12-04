@@ -130,6 +130,23 @@ final class EditorSettings: ObservableObject {
 
     var appURL: URL? { openTarget?.url }
 
+    /// Which entry in `Editor.all` is in use, whether picked by hand or detected.
+    var currentID: String? {
+        if isAutomatic { return detected?.id }
+        return Editor.all.contains { $0.id == choice } ? choice : nil
+    }
+
+    /// Comment tags the learner's editor colours (via the Better Comments extension), if it has any.
+    var commentTags: [CommentTag] {
+        let id = currentID
+        if let cache = tagCache, cache.id == id, Date().timeIntervalSince(cache.at) < 10 { return cache.tags }
+        let tags = CommentStyle.tags(editorID: id)
+        tagCache = (id, tags, Date())
+        return tags
+    }
+    /// Looked up at most every ten seconds; it reads a folder listing and a settings file.
+    private var tagCache: (id: String?, tags: [CommentTag], at: Date)?
+
     /// The editor name to show and to tell the AI about, or nil when none is known.
     var currentName: String? {
         if isAutomatic { return detectedAppName }

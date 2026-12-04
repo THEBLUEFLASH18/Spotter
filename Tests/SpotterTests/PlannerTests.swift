@@ -482,3 +482,119 @@ extension PracticeFolderTests {
         }
     }
 }
+
+final class CommentStyleTests: XCTestCase {
+    private var home: URL!
+
+    override func setUpWithError() throws {
+        home = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-home-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: home) }
+
+    private func install(under relative: String = ".vscode/extensions", version: String = "3.2.0", package: String? = nil) throws {
+        let folder = home.appendingPathComponent("\(relative)/aaron-bond.better-comments-\(version)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let package { try Data(package.utf8).write(to: folder.appendingPathComponent("package.json")) }
+    }
+
+    private func writeSettings(_ text: String, at relative: String = "Library/Application Support/Code/User/settings.json") throws {
+        let url = home.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    func testNothingWithoutTheExtension() {
+        XCTAssertEqual(CommentStyle.tags(editorID: "vscode", home: home), [])
+        XCTAssertNil(CommentStyle.promptLine([]))
+    }
+
+    func testDefaultsWhenInstalledAndStrikethroughIsLeftOut() throws {
+        try install()
+        let tags = CommentStyle.tags(editorID: "vscode", home: home)
+        XCTAssertEqual(tags.map(\.tag), ["!", "?", "todo", "*"])
+        XCTAssertEqual(tags.first { $0.tag == "todo" }?.meaning, "code the learner must write here")
+        let line = try XCTUnwrap(CommentStyle.promptLine(tags))
+        XCTAssertTrue(line.hasPrefix("Comment tags: "))
+        XCTAssertTrue(line.contains("\"!\" = a warning"))
+    }
+
+    func testOnlyForEditorsThatHaveIt() throws {
+        try install()
+        XCTAssertEqual(CommentStyle.tags(editorID: "xcode", home: home), [])
+        XCTAssertEqual(CommentStyle.tags(editorID: "cursor", home: home), [], "installed for VS Code, not Cursor")
+        XCTAssertEqual(CommentStyle.tags(editorID: nil, home: home), [])
+        try install(under: ".cursor/extensions")
+        XCTAssertFalse(CommentStyle.tags(editorID: "cursor", home: home).isEmpty)
+    }
+
+    func testPackagedDefaultsAreRead() throws {
+        try install(package: #"{"contributes":{"configuration":{"properties":{"better-comments.tags":{"default":[{"tag":"!"},{"tag":"note"}]}}}}}"#)
+        XCTAssertEqual(CommentStyle.tags(editorID: "vscode", home: home).map(\.tag), ["!", "note"])
+    }
+
+    func testTheLearnersOwnTagsWinAndSettingsMayHaveComments() throws {
+        try install()
+        try writeSettings("""
+        {
+            // my settings
+            "editor.fontSize": 14, /* block */
+            "url": "https://example.com/a//b",
+            "better-comments.tags": [
+                { "tag": "!!", "color": "#f00" },
+                { "tag": "//", "strikethrough": true },
+                { "tag": "TODO", "color": "#fa0" }, // trailing comma next
+            ],
+        }
+        """)
+        let tags = CommentStyle.tags(editorID: "vscode", home: home)
+        XCTAssertEqual(tags.map(\.tag), ["!!", "TODO"])
+        XCTAssertEqual(tags[0].meaning, "a highlight", "an unknown custom tag is a plain highlight")
+        XCTAssertEqual(tags[1].meaning, "code the learner must write here")
+    }
+
+    func testJSONCommentStripping() throws {
+        let cleaned = CommentStyle.strippingJSONComments(#"{"a": "x // not a comment", "b": [1, 2, ], /* c */ "d": "say \"hi\", ok",}"#)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(cleaned.utf8)) as? [String: Any])
+        XCTAssertEqual(object["a"] as? String, "x // not a comment")
+        XCTAssertEqual(object["d"] as? String, "say \"hi\", ok")
+        XCTAssertEqual((object["b"] as? [Int]) ?? [], [1, 2])
+    }
+
+    func testTagsReachThePrompt() throws {
+        let line = "Comment tags: \"!\" = a warning or a common mistake to avoid"
+        XCTAssertEqual(Planner.userMessage(goal: "g", editor: "VS Code", commentTags: line), "g\n\nEditor: VS Code\n\(line)")
+        XCTAssertEqual(Planner.userMessage(goal: "g", editor: nil, commentTags: nil), "g")
+        let request = try Planner.planRequest(provider: .claude, model: "claude-opus-5-5", key: "k", goal: "g", editor: "VS Code", commentTags: line)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains("Comment tags:"))
+    }
+}
+
+extension CommentStyleTests {
+    func testWindowsLineEndingsInSettings() throws {
+        try install()
+        try writeSettings("{\r\n  // comment\r\n  \"better-comments.tags\": [ { \"tag\": \"note\" } ]\r\n}\r\n")
+        XCTAssertEqual(CommentStyle.tags(editorID: "vscode", home: home).map(\.tag), ["note"])
+    }
+
+    func testTagsFromOneProductAreNotAppliedToAnother() throws {
+        // Extension only in VS Code Insiders; custom tags only in stable VS Code's settings.
+        try install(under: ".vscode-insiders/extensions")
+        try writeSettings(#"{"better-comments.tags": [{"tag": "stable-only"}]}"#)
+        XCTAssertEqual(CommentStyle.tags(editorID: "vscode", home: home).map(\.tag), ["!", "?", "todo", "*"])
+    }
+
+    func testNewestVersionIsChosenNumerically() throws {
+        try install(version: "3.2.0", package: #"{"contributes":{"configuration":{"properties":{"better-comments.tags":{"default":[{"tag":"old"}]}}}}}"#)
+        try install(version: "3.10.0", package: #"{"contributes":{"configuration":{"properties":{"better-comments.tags":{"default":[{"tag":"new"}]}}}}}"#)
+        XCTAssertEqual(CommentStyle.tags(editorID: "vscode", home: home).map(\.tag), ["new"])
+    }
+
+    func testInstructionsCoverTheFormsTheEditorRecognises() {
+        let text = Planner.instructions
+        for needle in ["Comment tags", "single-line comment", "<!-- ! ... -->", "/* ! ... */", "never begin with a tag"] {
+            XCTAssertTrue(text.contains(needle), needle)
+        }
+    }
+}

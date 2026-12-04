@@ -41,6 +41,8 @@ Turn on **Point at things on my screen** in Settings and Spotter will draw an ar
 
 If you ask to learn something and have no code for it yet, Spotter writes a small practice file with TODOs and offers to create it. You choose one main practice folder: make a folder wherever you like, right-click it in Finder, hold Option and choose “Copy … as Pathname”, and paste the path into Spotter (it asks the first time, and the setting is in Settings under “Practice folder”). Each practice item becomes a subfolder of it. Files open in your editor, or are shown in Finder when Spotter can't find an editor. Each step also comes with a one-line explanation of the idea behind it.
 
+If you use the Better Comments extension in VS Code, Cursor or Windsurf, Spotter writes the practice file's comments with its tags so they show in colour: `!` for a warning, `?` for a question to think about, `TODO` for code you need to write, `*` for a key idea. It uses your own tags if you have customised them.
+
 ## Updates
 
 Spotter checks GitHub for a newer release once a day and offers to install it. You can also choose **Check for Updates…** from the menu bar icon, or turn automatic checks off in Settings.

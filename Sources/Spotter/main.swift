@@ -25,6 +25,12 @@ MainActor.assumeIsolated {
         RunLoop.main.run()
     }
 
+    // `Spotter --comment-tags` prints the comment tags found for VS Code on this Mac.
+    if arguments.contains("--comment-tags") {
+        print(CommentStyle.promptLine(CommentStyle.tags(editorID: "vscode")) ?? "No Better Comments extension found for VS Code.")
+        exit(0)
+    }
+
     let app = NSApplication.shared
     let controller = OverlayController()
     app.delegate = controller

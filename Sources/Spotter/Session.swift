@@ -101,6 +101,7 @@ final class Session: ObservableObject {
         }
         let goal = trimmedGoal
         let editor = editors?.currentName
+        let commentTags = CommentStyle.promptLine(editors?.commentTags ?? [])
         let settings = ai
         let provider = settings?.provider
         // Decided from the saved-key flag alone, so starting never waits on the Keychain.
@@ -130,7 +131,8 @@ final class Session: ObservableObject {
                     }
                     do {
                         result = .success(try await Planner.plan(
-                            provider: provider, model: model, key: key, goal: goal, editor: editor, image: image))
+                            provider: provider, model: model, key: key, goal: goal, editor: editor,
+                            commentTags: commentTags, image: image))
                     } catch {
                         result = .failure(error)
                     }

@@ -420,12 +420,14 @@ private struct EditorRow: View {
     }
 
     private var note: String {
+        // Better Comments installed: practice files get comments in its coloured tags.
+        let tags = editors.commentTags.isEmpty ? "" : " Practice files use your Better Comments tags."
         if editors.isAutomatic {
-            return editors.detectedAppName.map { "Spotter noticed \($0). The AI is told which editor you use." }
+            return editors.detectedAppName.map { "Spotter noticed \($0). The AI is told which editor you use." + tags }
                 ?? "No editor seen yet. Open yours and Spotter will pick it up."
         }
         if editors.choice == EditorSettings.none { return "The AI isn’t told which editor you use." }
-        return "The AI is told which editor you use."
+        return "The AI is told which editor you use." + tags
     }
 }
 

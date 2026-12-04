@@ -77,6 +77,24 @@ enum Planner {
     The message may end with a line naming the editor the learner is using. When it does, you may point \
     to that editor's real features where it helps (how to run, search, or open a terminal there), but \
     don't invent menus or shortcuts you aren't sure of. The editor line is context, not part of the goal.
+
+    The message may also include a "Comment tags" line. The learner's editor colours any comment whose \
+    text begins with one of those tags. When the line is present, write the starter file's comments with \
+    them, following these rules exactly, because the editor only recognises this form:
+    - Every tagged comment is ONE line, in the language's single-line comment (`#`, `//` or `--`), with \
+    the tag straight after the comment marker and a space, then the text: `# ! ...`, `// ? ...`.
+    - Only where the language has no single-line comment, use its block comment on one line with the tag \
+    right after the opening marker: `/* ! ... */` in CSS, `<!-- ! ... -->` in HTML.
+    - In an HTML file only `<!-- ... -->` comments are coloured. Put each tagged comment there as an HTML \
+    comment on its own line directly above the element, `<script>` or `<style>` block it is about; keep \
+    comments inside `<script>` and `<style>` plain.
+    - Use each tag only for the meaning given, and mark every place the learner must write code with the \
+    tag meant for that.
+    - Leave ordinary explanations as plain single-line comments so the coloured ones stand out. A plain \
+    comment must never begin with a tag, in any letter case: don't start one with the word "todo" (write \
+    "A to-do list app", not "Todo list app"), nor with `!`, `?` or `*`. Don't write multi-line block \
+    comments or docstrings whose lines begin with `*` or another tag.
+    - Tags belong in the file's comments only, never in the steps.
     """
 
     static let pointingInstructions = """
@@ -93,10 +111,12 @@ enum Planner {
     in the screenshot, set found to false and the numbers to 0. Never guess a location you can't see.
     """
 
-    /// The goal, plus the editor on its own line when one is known.
-    static func userMessage(goal: String, editor: String?) -> String {
-        guard let editor, !editor.isEmpty else { return goal }
-        return "\(goal)\n\nEditor: \(editor)"
+    /// The goal, plus the editor and its comment tags on their own lines when known.
+    static func userMessage(goal: String, editor: String?, commentTags: String? = nil) -> String {
+        var extras: [String] = []
+        if let editor, !editor.isEmpty { extras.append("Editor: \(editor)") }
+        if let commentTags, !commentTags.isEmpty { extras.append(commentTags) }
+        return extras.isEmpty ? goal : "\(goal)\n\n" + extras.joined(separator: "\n")
     }
 
     static func pointingMessage(goal: String, step: String, editor: String?, image: Image) -> String {
@@ -161,11 +181,12 @@ enum Planner {
     // MARK: Requests
 
     static func planRequest(
-        provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil, image: Image? = nil
+        provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil,
+        commentTags: String? = nil, image: Image? = nil
     ) throws -> URLRequest {
         try request(
             provider: provider, model: model, key: key, system: instructions,
-            text: userMessage(goal: goal, editor: editor), image: image,
+            text: userMessage(goal: goal, editor: editor, commentTags: commentTags), image: image,
             schemaName: "session_plan", schema: planSchema, claudeMaxTokens: 16000, openAIMaxTokens: 25000)
     }
 
@@ -496,10 +517,11 @@ enum Planner {
     }
 
     static func plan(
-        provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil, image: Image? = nil
+        provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil,
+        commentTags: String? = nil, image: Image? = nil
     ) async throws -> Plan {
-        let (status, data) = try await send(
-            try planRequest(provider: provider, model: model, key: key, goal: goal, editor: editor, image: image))
+        let (status, data) = try await send(try planRequest(
+            provider: provider, model: model, key: key, goal: goal, editor: editor, commentTags: commentTags, image: image))
         return try plan(provider: provider, status: status, data: data)
     }
 
