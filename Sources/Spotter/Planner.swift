@@ -1,0 +1,534 @@
+import Foundation
+
+/// Talks to Claude or ChatGPT with the user's API key: plans a session, and finds things on a screenshot.
+/// Building requests and reading responses are pure functions so they can be tested without a network.
+enum Planner {
+    struct Failure: LocalizedError, Equatable {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// One coaching step: what to do, and a short reason or idea behind it.
+    struct Step: Equatable {
+        let text: String
+        var why: String = ""
+    }
+
+    /// A practice file the AI wrote for a learner who has no code yet.
+    struct Starter: Equatable {
+        let filename: String
+        let content: String
+    }
+
+    struct Plan: Equatable {
+        var summary: String = ""
+        var starter: Starter?
+        var steps: [Step]
+    }
+
+    /// Something to point at. The rectangle is in 0...1 of the screenshot, origin top-left.
+    struct Target: Equatable {
+        let rect: CGRect
+        let label: String
+    }
+
+    /// A screenshot ready to send.
+    struct Image: Equatable {
+        let data: Data
+        let mediaType: String
+        let width: Int
+        let height: Int
+    }
+
+    static let maxSteps = 8
+
+    // MARK: Prompts
+
+    static let instructions = """
+    You are Spotter, a coding coach that sits beside a learner's editor. The learner tells you what \
+    they want to practice. Plan a short session of 4 to 7 steps that leads them to do the work themselves.
+
+    Each step has two parts. "text" is the action: one or two short sentences, concrete, doable in a few \
+    minutes. "why" is one short sentence that teaches the idea behind it, in plain words a beginner can \
+    follow; leave it empty only when there is nothing to explain. Put the steps in the order the learner \
+    should do them, and make the last step a way to check that the result works.
+
+    Coach, don't solve: name the function, concept or idiom to reach for, but don't write out the \
+    finished solution or whole blocks of code in the steps. Wrap code identifiers and short snippets in \
+    single backticks. Use no other formatting and don't number the steps.
+
+    Starting from nothing: the learner may never have seen the code they want to practice, or may have \
+    no code at all. Decide which. If the goal is a topic to learn (not a change to code they already \
+    have), or a screenshot shows no relevant file open, set starter.needed to true and write a small \
+    practice file for them: a short, runnable exercise in the fitting language, with brief comments \
+    that explain what each part is for and clearly marked TODO lines where the learner will write the \
+    code. Never include the answers to the TODOs. Give it a plain file name with the right extension. \
+    Then make the first steps orient a newcomer (what this file is, how to run it) before the practice \
+    itself. If the learner clearly has their own code for the goal, set starter.needed to false and \
+    leave filename and content empty.
+
+    "summary" is one short sentence saying what the learner will be able to do by the end.
+
+    A screenshot of the learner's screen may be attached. Use it only to understand what they have open \
+    (the editor, file names, visible code) so the steps fit; refer to what you can actually see. Without \
+    a screenshot you can't see their code or screen, so never claim to have read their files; refer to \
+    things the way the learner named them.
+
+    The message may end with a line naming the editor the learner is using. When it does, you may point \
+    to that editor's real features where it helps (how to run, search, or open a terminal there), but \
+    don't invent menus or shortcuts you aren't sure of. The editor line is context, not part of the goal.
+    """
+
+    static let pointingInstructions = """
+    You help a coding coach point at things on a learner's screen. You get the learner's goal, the step \
+    they are on, and a screenshot of their screen. Find the ONE place on the screenshot the learner \
+    should look at or click to do this step: a button, icon, menu, file in the sidebar, tab, terminal, \
+    or the line or region of code in the editor where they should read or type.
+
+    Answer with the centre of that place and its size, in absolute pixel coordinates of the screenshot \
+    (origin top-left, x to the right, y down). Make the box tight around the target. "label" is two to \
+    five words naming it, such as "Run button" or "has_allergy function".
+
+    If the step is about thinking or reading with no specific place to point, or the place isn't visible \
+    in the screenshot, set found to false and the numbers to 0. Never guess a location you can't see.
+    """
+
+    /// The goal, plus the editor on its own line when one is known.
+    static func userMessage(goal: String, editor: String?) -> String {
+        guard let editor, !editor.isEmpty else { return goal }
+        return "\(goal)\n\nEditor: \(editor)"
+    }
+
+    static func pointingMessage(goal: String, step: String, editor: String?, image: Image) -> String {
+        var lines = [
+            "The screenshot is \(image.width)x\(image.height) pixels.",
+            "Goal: \(goal)",
+            "Current step: \(step)",
+        ]
+        if let editor, !editor.isEmpty { lines.append("Editor: \(editor)") }
+        lines.append("Where on the screenshot should the learner look or click for this step?")
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Schemas (both providers are held to these)
+
+    /// Every property is required and there are no numeric limits, which is what both providers accept.
+    static let planSchema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "summary": ["type": "string"],
+            "starter": [
+                "type": "object",
+                "properties": [
+                    "needed": ["type": "boolean"],
+                    "filename": ["type": "string"],
+                    "content": ["type": "string"],
+                ],
+                "required": ["needed", "filename", "content"],
+                "additionalProperties": false,
+            ],
+            "steps": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "text": ["type": "string"],
+                        "why": ["type": "string"],
+                    ],
+                    "required": ["text", "why"],
+                    "additionalProperties": false,
+                ],
+            ],
+        ],
+        "required": ["summary", "starter", "steps"],
+        "additionalProperties": false,
+    ]
+
+    static let targetSchema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "found": ["type": "boolean"],
+            "x": ["type": "integer", "description": "Target centre x in pixels of the screenshot, origin top-left. 0 if not found."],
+            "y": ["type": "integer", "description": "Target centre y in pixels. 0 if not found."],
+            "width": ["type": "integer", "description": "Target width in pixels. 0 if not found."],
+            "height": ["type": "integer", "description": "Target height in pixels. 0 if not found."],
+            "label": ["type": "string", "description": "Two to five words naming the target."],
+        ],
+        "required": ["found", "x", "y", "width", "height", "label"],
+        "additionalProperties": false,
+    ]
+
+    // MARK: Requests
+
+    static func planRequest(
+        provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil, image: Image? = nil
+    ) throws -> URLRequest {
+        try request(
+            provider: provider, model: model, key: key, system: instructions,
+            text: userMessage(goal: goal, editor: editor), image: image,
+            schemaName: "session_plan", schema: planSchema, claudeMaxTokens: 16000, openAIMaxTokens: 25000)
+    }
+
+    static func pointingRequest(
+        provider: AIProvider, model: String, key: String, goal: String, step: String, editor: String?, image: Image
+    ) throws -> URLRequest {
+        try request(
+            provider: provider, model: model, key: key, system: pointingInstructions,
+            text: pointingMessage(goal: goal, step: step, editor: editor, image: image), image: image,
+            schemaName: "screen_target", schema: targetSchema, claudeMaxTokens: 8000, openAIMaxTokens: 12000)
+    }
+
+    private static func request(
+        provider: AIProvider, model: String, key: String, system: String, text: String, image: Image?,
+        schemaName: String, schema: [String: Any], claudeMaxTokens: Int, openAIMaxTokens: Int
+    ) throws -> URLRequest {
+        var request: URLRequest
+        let body: [String: Any]
+
+        switch provider {
+        case .claude:
+            request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            request.setValue(key, forHTTPHeaderField: "x-api-key")
+            request.setValue(anthropicVersion, forHTTPHeaderField: "anthropic-version")
+            // With an image, the words go first: saying what to look for before the screenshot helps accuracy.
+            let content: Any = image.map { image in
+                [
+                    ["type": "text", "text": text],
+                    ["type": "image", "source": [
+                        "type": "base64", "media_type": image.mediaType, "data": image.data.base64EncodedString(),
+                    ]],
+                ] as [[String: Any]]
+            } ?? text
+            var payload: [String: Any] = [
+                "model": model,
+                "max_tokens": claudeMaxTokens,
+                "system": system,
+                "messages": [["role": "user", "content": content]],
+                "output_config": [
+                    // These are short answers and the learner is waiting.
+                    "effort": "low",
+                    "format": ["type": "json_schema", "schema": schema],
+                ],
+            ]
+            if claudeModelsWithFallback.contains(model) {
+                // If a safety check declines the request, let the API retry on its fallback model.
+                request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+                payload["fallbacks"] = "default"
+            }
+            body = payload
+
+        case .openai:
+            request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            let input: Any = image.map { image in
+                [[
+                    "role": "user",
+                    "content": [
+                        ["type": "input_text", "text": text],
+                        // "original" keeps the pixels as sent, so returned coordinates line up.
+                        ["type": "input_image", "detail": "original",
+                         "image_url": "data:\(image.mediaType);base64,\(image.data.base64EncodedString())"],
+                    ],
+                ]] as [[String: Any]]
+            } ?? text
+            body = [
+                "model": model,
+                "instructions": system,
+                "input": input,
+                // The cap covers hidden reasoning as well as the reply, so it needs headroom.
+                "max_output_tokens": openAIMaxTokens,
+                "reasoning": ["effort": "low"],
+                // Don't keep the learner's goal or screen on OpenAI's servers after answering.
+                "store": false,
+                "text": [
+                    "format": ["type": "json_schema", "name": schemaName, "strict": true, "schema": schema],
+                ],
+            ]
+        }
+
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    /// A free request that only checks the key is accepted.
+    static func verifyRequest(provider: AIProvider, key: String) -> URLRequest {
+        var request: URLRequest
+        switch provider {
+        case .claude:
+            request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/models?limit=1")!)
+            request.setValue(key, forHTTPHeaderField: "x-api-key")
+            request.setValue(anthropicVersion, forHTTPHeaderField: "anthropic-version")
+        case .openai:
+            request = URLRequest(url: URL(string: "https://api.openai.com/v1/models")!)
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpMethod = "GET"
+        return request
+    }
+
+    private static let anthropicVersion = "2026-10-21"
+    private static let claudeModelsWithFallback: Set<String> = [
+        "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5",
+    ]
+
+    // MARK: Screenshot sizing
+
+    /// The largest image a model looks at without shrinking it: (long edge in pixels, visual tokens).
+    /// Sending exactly that size means the coordinates it returns match the image we sent.
+    static func imageLimits(provider: AIProvider, model: String) -> (edge: Int, tokens: Int) {
+        // Claude's smallest current model is not documented as high-resolution, so it gets the standard size.
+        provider == .claude && model.contains("haiku") ? (1568, 1568) : (2576, 4784)
+    }
+
+    private static func fits(_ w: Int, _ h: Int, _ maxEdge: Int, _ maxTokens: Int) -> Bool {
+        let cw = (w + 27) / 28, ch = (h + 27) / 28
+        return cw * 28 <= maxEdge && ch * 28 <= maxEdge && cw * ch <= maxTokens
+    }
+
+    /// Anthropic's documented resize rule: the largest size with the same shape that meets both limits.
+    static func fittedSize(width w: Int, height h: Int, maxEdge: Int, maxTokens: Int) -> (width: Int, height: Int) {
+        guard w > 0, h > 0 else { return (max(w, 1), max(h, 1)) }
+        if fits(w, h, maxEdge, maxTokens) { return (w, h) }
+        if h > w {
+            let flipped = fittedSize(width: h, height: w, maxEdge: maxEdge, maxTokens: maxTokens)
+            return (flipped.height, flipped.width)
+        }
+        let ratio = Double(w) / Double(h)
+        func short(_ long: Int) -> Int { max(Int((Double(long) / ratio).rounded(.toNearestOrEven)), 1) }
+        var low = 1, high = w
+        while low + 1 < high {
+            let mid = (low + high) / 2
+            if fits(mid, short(mid), maxEdge, maxTokens) { low = mid } else { high = mid }
+        }
+        return (low, short(low))
+    }
+
+    // MARK: Responses
+
+    struct Reply: Equatable {
+        let text: String
+        /// The provider stopped early, so the text may be incomplete.
+        let truncated: Bool
+    }
+
+    /// Pulls the model's text out of a response, or throws a plain-language failure.
+    static func reply(provider: AIProvider, status: Int, data: Data) throws -> Reply {
+        guard status == 200 else { throw failure(provider: provider, status: status, data: data) }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Failure(message: "\(provider.title) sent a reply Spotter couldn’t read.")
+        }
+        switch provider {
+        case .claude:
+            let stop = root["stop_reason"] as? String
+            if stop == "refusal" { throw Failure(message: "Claude declined that request. Try wording the goal differently.") }
+            let blocks = root["content"] as? [[String: Any]] ?? []
+            let text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+            return Reply(text: text, truncated: stop == "max_tokens")
+
+        case .openai:
+            let output = root["output"] as? [[String: Any]] ?? []
+            let parts = output
+                .filter { $0["type"] as? String == "message" }
+                .flatMap { $0["content"] as? [[String: Any]] ?? [] }
+            if parts.contains(where: { $0["type"] as? String == "refusal" }) {
+                throw Failure(message: "ChatGPT declined that request. Try wording the goal differently.")
+            }
+            let text = parts.filter { $0["type"] as? String == "output_text" }.compactMap { $0["text"] as? String }.joined()
+            return Reply(text: text, truncated: root["status"] as? String == "incomplete")
+        }
+    }
+
+    static func plan(provider: AIProvider, status: Int, data: Data) throws -> Plan {
+        let reply = try reply(provider: provider, status: status, data: data)
+        guard let plan = try? decodePlan(reply.text) else {
+            throw Failure(message: reply.truncated
+                ? "\(provider.title)’s reply was cut off. Try again."
+                : "\(provider.title) didn’t return any steps. Try again.")
+        }
+        guard !plan.steps.isEmpty else { throw Failure(message: "\(provider.title) didn’t return any steps. Try again.") }
+        return plan
+    }
+
+    private struct RawPlan: Decodable {
+        struct RawStarter: Decodable { let needed: Bool; let filename: String; let content: String }
+        struct RawStep: Decodable { let text: String; let why: String? }
+        let summary: String?
+        let starter: RawStarter?
+        let steps: [RawStep]
+    }
+
+    static func decodePlan(_ text: String) throws -> Plan {
+        let raw = try JSONDecoder().decode(RawPlan.self, from: Data(text.utf8))
+        func clean(_ s: String?, _ limit: Int) -> String {
+            String((s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(limit))
+        }
+        let steps = raw.steps
+            .map { Step(text: clean($0.text, 600), why: clean($0.why, 300)) }
+            .filter { !$0.text.isEmpty }
+            .prefix(maxSteps)
+        var starter: Starter?
+        if let s = raw.starter, s.needed {
+            let name = s.filename.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, !s.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                starter = Starter(filename: name, content: s.content)
+            }
+        }
+        return Plan(summary: clean(raw.summary, 200), starter: starter, steps: Array(steps))
+    }
+
+    private struct RawTarget: Decodable {
+        let found: Bool
+        let x: Double
+        let y: Double
+        let width: Double
+        let height: Double
+        let label: String
+    }
+
+    /// Reads a pointing answer. Returns nil when the model found nothing to point at.
+    static func target(provider: AIProvider, status: Int, data: Data, image: Image) throws -> Target? {
+        let reply = try reply(provider: provider, status: status, data: data)
+        guard let raw = try? JSONDecoder().decode(RawTarget.self, from: Data(reply.text.utf8)) else {
+            throw Failure(message: "\(provider.title) sent a reply Spotter couldn’t read.")
+        }
+        return target(found: raw.found, x: raw.x, y: raw.y, width: raw.width, height: raw.height,
+                      label: raw.label, imageWidth: image.width, imageHeight: image.height)
+    }
+
+    /// Turns a centre-and-size box in image pixels into a 0...1 rectangle, kept inside the image.
+    static func target(
+        found: Bool, x: Double, y: Double, width: Double, height: Double, label: String,
+        imageWidth: Int, imageHeight: Int
+    ) -> Target? {
+        let w = Double(imageWidth), h = Double(imageHeight)
+        guard found, w > 0, h > 0, x >= 0, y >= 0, x <= w, y <= h else { return nil }
+        // A tiny or missing size still deserves a visible box.
+        let boxW = min(max(width, 16), w), boxH = min(max(height, 16), h)
+        let minX = min(max(x - boxW / 2, 0), w - boxW), minY = min(max(y - boxH / 2, 0), h - boxH)
+        let rect = CGRect(x: minX / w, y: minY / h, width: boxW / w, height: boxH / h)
+        // A box covering most of the screen points at nothing in particular.
+        guard rect.width * rect.height < 0.6 else { return nil }
+        return Target(rect: rect, label: String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)))
+    }
+
+    /// Turns an error response into one plain sentence. Both providers use `{"error": {"message": …}}`.
+    static func failure(provider: AIProvider, status: Int, data: Data) -> Failure {
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let error = root?["error"] as? [String: Any]
+        let detail = (error?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let codes: Set<String> = [
+            error?["code"] as? String,
+            error?["type"] as? String,
+            (error?["details"] as? [String: Any])?["error_code"] as? String,
+        ].reduce(into: []) { if let value = $1 { $0.insert(value) } }
+        let lowered = (detail ?? "").lowercased()
+
+        // These 429s don't clear by waiting a moment, so they must not read as rate limiting.
+        let outOfCredit = !codes.isDisjoint(with: ["insufficient_quota", "credit_balance_exhausted"])
+            || lowered.contains("quota") || lowered.contains("billing") || lowered.contains("credit balance")
+        let spendLimit = !codes.isDisjoint(with: [
+            "enforced_spend_limit_reached", "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+            "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded",
+        ]) || lowered.contains("usage limits") || lowered.contains("spend limit")
+
+        let message: String
+        switch status {
+        case 401:
+            message = "\(provider.company) didn’t accept the API key. Check it in Settings."
+        case 402:
+            message = "Your \(provider.company) account is out of credit. Add credit, then try again."
+        case 403:
+            message = "This API key isn’t allowed to do that. Check its permissions with \(provider.company)."
+        case 404:
+            message = "\(provider.company) doesn’t recognise the chosen model. Pick another in Settings."
+        case 429 where spendLimit:
+            message = "Your \(provider.company) account has reached its spending limit. Check the limits in your \(provider.company) account."
+        case 429 where outOfCredit:
+            message = "Your \(provider.company) account is out of credit. Add credit, then try again."
+        case 429:
+            message = "\(provider.company) is rate-limiting this key. Wait a moment and try again."
+        case 400 where outOfCredit:
+            message = "Your \(provider.company) account is out of credit. Add credit, then try again."
+        case 500...:
+            message = "\(provider.company) is having trouble right now. Try again in a moment."
+        default:
+            let trimmed = detail.map { String($0.prefix(180)) }
+            message = trimmed.map { "\(provider.company) said: \($0)" } ?? "\(provider.company) returned an error (\(status))."
+        }
+        return Failure(message: message)
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let failure = error as? Failure { return failure.message }
+        if let url = error as? URLError {
+            switch url.code {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+                return "You appear to be offline. Check your connection and try again."
+            case .timedOut:
+                return "The request took too long. Try again."
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                return "Couldn’t reach the AI service. Check your connection and try again."
+            default:
+                return "Network problem: \(url.localizedDescription)"
+            }
+        }
+        return error.localizedDescription
+    }
+
+    // MARK: Network
+
+    /// No cache and no cookies: requests carry an API key.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 90
+        config.timeoutIntervalForResource = 120
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
+    private static func send(_ request: URLRequest) async throws -> (Int, Data) {
+        let (data, response) = try await session.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+
+    static func plan(
+        provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil, image: Image? = nil
+    ) async throws -> Plan {
+        let (status, data) = try await send(
+            try planRequest(provider: provider, model: model, key: key, goal: goal, editor: editor, image: image))
+        return try plan(provider: provider, status: status, data: data)
+    }
+
+    static func locate(
+        provider: AIProvider, model: String, key: String, goal: String, step: String, editor: String?, image: Image
+    ) async throws -> Target? {
+        let (status, data) = try await send(try pointingRequest(
+            provider: provider, model: model, key: key, goal: goal, step: step, editor: editor, image: image))
+        return try target(provider: provider, status: status, data: data, image: image)
+    }
+
+    static func verify(provider: AIProvider, key: String) async throws {
+        let (status, data) = try await send(verifyRequest(provider: provider, key: key))
+        guard status == 200 else { throw failure(provider: provider, status: status, data: data) }
+    }
+}
+
+extension AIModel {
+    static let claude = [
+        AIModel(id: "claude-opus-5-5", label: "Claude Opus 5.5"),
+        AIModel(id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5"),
+        AIModel(id: "claude-haiku-5-5", label: "Claude Haiku 5.5"),
+        AIModel(id: "claude-fable-5-2", label: "Claude Fable 5.2"),
+    ]
+
+    static let openai = [
+        AIModel(id: "gpt-6.2-astra", label: "GPT-6.2 Astra"),
+        AIModel(id: "gpt-6.2-sol", label: "GPT-6.2 Sol"),
+        AIModel(id: "gpt-6.1-terra", label: "GPT-6.1 Terra"),
+        AIModel(id: "gpt-6-luna", label: "GPT-6 Luna"),
+    ]
+}

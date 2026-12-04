@@ -27,7 +27,9 @@ struct SignalBar: View {
             switch session.phase {
             case .idle: prompt
             case .thinking: thinkingRow
+            case .starter: starterRow
             case .step(let i): step(i)
+            case .failed(let message): FailedRow(message: message, size: 15, leading: 18, trailing: 16) { SpotMark().saturation(0).opacity(0.6) }
             }
         }
         .frame(width: 720)
@@ -50,6 +52,7 @@ struct SignalBar: View {
         return HStack(spacing: 14) {
             SpotMark()
             GoalField(size: 17, caret: Theme.cyan)
+            EditorChip()
             if ready {
                 Button { session.start() } label: {
                     HStack(spacing: 6) {
@@ -70,12 +73,20 @@ struct SignalBar: View {
     private var thinkingRow: some View {
         HStack(spacing: 14) {
             SpotMark(pulsing: true)
-            (Text("Reading ").foregroundStyle(Theme.paper)
-                + Text("your code").font(Theme.mono(15)).foregroundStyle(Theme.cyan)
-                + Text(" and planning your steps…").foregroundStyle(Theme.slate))
-                .font(Theme.ui(17))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if let planner = session.planner {
+                    Text("Asking ").foregroundStyle(Theme.paper)
+                        + Text(planner).font(Theme.mono(15)).foregroundStyle(Theme.cyan)
+                        + Text(" to plan your steps…").foregroundStyle(Theme.slate)
+                } else {
+                    Text("Planning ").foregroundStyle(Theme.paper)
+                        + Text("sample steps").font(Theme.mono(15)).foregroundStyle(Theme.cyan)
+                        + Text(" (add an API key in Settings)…").foregroundStyle(Theme.slate)
+                }
+            }
+            .font(Theme.ui(17))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Keycap("esc")
         }
         .padding(.leading, 18)
@@ -105,20 +116,14 @@ struct SignalBar: View {
             .padding(.top, 16)
             .padding(.horizontal, 18)
 
-            Text(stepText(session.steps[i], size: 18))
-                .lineSpacing(6)
-                .fixedSize(horizontal: false, vertical: true)
+            StepBody(step: session.steps[i], size: 18)
                 .padding(.top, 14)
                 .padding(.leading, 56)
                 .padding(.trailing, 22)
 
             HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Keycap("←")
-                    Keycap("→")
-                    Text("to move").font(Theme.ui(12)).foregroundStyle(Theme.slate2)
-                }
-                Spacer()
+                StepStatus()
+                Spacer(minLength: 8)
                 Button("← Back") { session.back() }
                     .buttonStyle(SignalButton(primary: false, size: 14, vertical: 9, horizontal: 16, glowing: false))
                     .opacity(i == 0 ? 0.4 : 1)
@@ -128,6 +133,36 @@ struct SignalBar: View {
             }
             .padding(.top, 18)
             .padding(.leading, 56)
+            .padding(.trailing, 16)
+            .padding(.bottom, 16)
+        }
+    }
+}
+
+extension SignalBar {
+    /// The AI wrote a practice file: create it and open it, or carry on without.
+    var starterRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                SpotMark()
+                StarterText(size: 17)
+            }
+            .padding(.top, 16)
+            .padding(.horizontal, 18)
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button("Skip") { session.skipStarter() }
+                    .buttonStyle(SignalButton(primary: false, size: 14, vertical: 9, horizontal: 16, glowing: false))
+                Button { session.createStarter() } label: {
+                    HStack(spacing: 6) {
+                        Text("Create and open")
+                        Text("↵").font(Theme.mono(13, .semibold))
+                    }
+                }
+                .buttonStyle(SignalButton(primary: true, size: 14, vertical: 9, horizontal: 18, glowing: true))
+            }
+            .padding(.top, 16)
             .padding(.trailing, 16)
             .padding(.bottom, 16)
         }
@@ -171,7 +206,9 @@ struct QuietBar: View {
             case .thinking:
                 thinking
                 SweepLine()
+            case .starter: starterRow
             case .step(let i): step(i)
+            case .failed(let message): FailedRow(message: message, size: 14, leading: 18, trailing: 14) { GlowDot().saturation(0).opacity(0.6) }
             }
         }
         .frame(width: 600)
@@ -185,6 +222,7 @@ struct QuietBar: View {
         HStack(spacing: 12) {
             GlowDot()
             GoalField(size: 15, caret: Theme.mint)
+            EditorChip()
             Keycap(session.trimmedGoal.isEmpty ? "↵" : "↵ start")
         }
         .padding(.leading, 18)
@@ -195,7 +233,7 @@ struct QuietBar: View {
     private var thinking: some View {
         HStack(spacing: 12) {
             GlowDot(pulsing: true)
-            Text("Planning a short session…")
+            Text(session.planner.map { "Asking \($0) to plan a short session…" } ?? "Planning sample steps (add an API key in Settings)…")
                 .font(Theme.ui(15))
                 .foregroundStyle(Theme.slate)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -223,20 +261,41 @@ struct QuietBar: View {
             .padding(.top, 14)
             .padding(.horizontal, 18)
 
-            Text(stepText(session.steps[i], size: 15))
-                .lineSpacing(5)
-                .fixedSize(horizontal: false, vertical: true)
+            StepBody(step: session.steps[i], size: 15)
                 .padding(.top, 10)
                 .padding(.leading, 36)
                 .padding(.trailing, 18)
 
             HStack(spacing: 8) {
-                Spacer()
+                StepStatus()
+                Spacer(minLength: 8)
                 Button("Back") { session.back() }
                     .buttonStyle(QuietButton(primary: false))
                     .opacity(i == 0 ? 0.4 : 1)
                     .disabled(i == 0)
                 Button(i + 1 == session.steps.count ? "Done" : "Next") { session.next() }
+                    .buttonStyle(QuietButton(primary: true))
+            }
+            .padding(14)
+        }
+    }
+}
+
+extension QuietBar {
+    var starterRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                GlowDot()
+                StarterText(size: 15)
+            }
+            .padding(.top, 14)
+            .padding(.horizontal, 18)
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Skip") { session.skipStarter() }
+                    .buttonStyle(QuietButton(primary: false))
+                Button("Create and open") { session.createStarter() }
                     .buttonStyle(QuietButton(primary: true))
             }
             .padding(14)
@@ -257,5 +316,138 @@ private struct QuietButton: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(primary ? Color.clear : Theme.line2, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.75 : 1)
             .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Shared
+
+/// Shown when the AI request fails: what went wrong, and how to retry or leave.
+struct FailedRow<Mark: View>: View {
+    let message: String
+    let size: CGFloat
+    let leading: CGFloat
+    let trailing: CGFloat
+    @ViewBuilder var mark: Mark
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            mark
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Couldn’t plan that session")
+                    .font(Theme.ui(size, .semibold))
+                    .foregroundStyle(Theme.rose)
+                Text(message)
+                    .font(Theme.ui(size - 2))
+                    .foregroundStyle(Theme.slate)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Keycap("↵ retry")
+            Keycap("esc")
+        }
+        .padding(.leading, leading)
+        .padding(.trailing, trailing)
+        .padding(.vertical, 12)
+    }
+}
+
+/// Names the editor Spotter is coaching in, when it knows one.
+struct EditorChip: View {
+    @EnvironmentObject var editors: EditorSettings
+
+    var body: some View {
+        if let name = editors.currentName {
+            Text(name)
+                .font(Theme.mono(11, .medium))
+                .foregroundStyle(Theme.slate2)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel("Editor: \(name)")
+        }
+    }
+}
+
+/// A step: what to do, and underneath it the idea behind it.
+struct StepBody: View {
+    let step: Planner.Step
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: size * 0.45) {
+            Text(stepText(step.text, size: size))
+                .lineSpacing(size / 3)
+                .fixedSize(horizontal: false, vertical: true)
+            if !step.why.isEmpty {
+                Text(step.why)
+                    .font(Theme.ui(size - 4))
+                    .foregroundStyle(Theme.slate)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Says what the practice file is and where it will go.
+struct StarterText: View {
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var editors: EditorSettings
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            (Text("Spotter wrote you a practice file: ").foregroundStyle(Theme.paper)
+                + Text(PracticeFiles.safeName(session.starter?.filename ?? "")).font(Theme.mono(size - 1)).foregroundStyle(Theme.mint))
+                .font(Theme.ui(size))
+                .fixedSize(horizontal: false, vertical: true)
+            Text("It will be saved in the “Spotter Practice” folder in your home folder and \(editors.openTarget.map { "opened in \($0.name)" } ?? "shown in Finder").")
+                .font(Theme.ui(size - 4))
+                .foregroundStyle(Theme.slate)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Under a step: what the pointer is doing, or the shortcuts for moving on from another app.
+struct StepStatus: View {
+    @EnvironmentObject var session: Session
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch session.pointing {
+            case .off:
+                Keycap("⌃")
+                Keycap("⌥")
+                Keycap("N")
+                Text("next, from any app").foregroundStyle(Theme.slate2)
+            case .looking:
+                Circle().fill(Theme.cyan).frame(width: 6, height: 6).modifier(Pulse(active: true, period: 1.2))
+                Text("Looking at your screen…").foregroundStyle(Theme.slate)
+            case .found(let label):
+                Circle().fill(Theme.mint).frame(width: 6, height: 6)
+                Text("Pointing at \(label)").foregroundStyle(Theme.slate).lineLimit(1)
+                again
+            case .nothing:
+                Circle().fill(Theme.slate2).frame(width: 6, height: 6)
+                Text("Nothing to point at for this step").foregroundStyle(Theme.slate2).lineLimit(1)
+                again
+            case .failed(let message):
+                Circle().fill(Theme.rose).frame(width: 6, height: 6)
+                Text(message).foregroundStyle(Theme.rose).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                again
+            }
+        }
+        .font(Theme.ui(12))
+    }
+
+    private var again: some View {
+        Button("Look again") { session.point() }
+            .buttonStyle(.plain)
+            .font(Theme.ui(12, .medium))
+            .foregroundStyle(Theme.cyan)
+            .help("Take a fresh look at the screen (Control-Option-P)")
     }
 }

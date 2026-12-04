@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds a release binary and wraps it in dist/Spotter.app (menu bar app, no Dock icon).
+# Builds a release binary and wraps it in dist/Spotter.app.
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 cd "$ROOT"
@@ -56,8 +56,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   $ICON_KEY
   <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSScreenCaptureUsageDescription</key><string>Spotter looks at your screen, only when you turn that on, so it can point at what to click or where to type.</string>
   <key>SUFeedURL</key><string>$FEED_URL</string>
   <key>SUPublicEDKey</key><string>$SPARKLE_PUBLIC_KEY</string>
   <key>SUEnableAutomaticChecks</key><true/>
@@ -67,14 +67,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-# Ad-hoc signature (no Apple Developer ID), signed from the inside out.
+# Sign with the stable "Spotter Signing" certificate when this Mac has it, so macOS recognises every
+# build as the same app and keeps its Keychain and Screen Recording approvals. Without it, fall back to
+# an ad-hoc signature (the app still runs, but macOS forgets those approvals on every build).
+# The certificate is self-signed: it is not an Apple Developer ID and does not satisfy Gatekeeper on other Macs.
+IDENTITIES="$(security find-identity -p codesigning 2>/dev/null || true)"
+if [[ -n "${SPOTTER_SIGN_IDENTITY:-}" ]]; then
+  SIGN_AS="$SPOTTER_SIGN_IDENTITY"
+elif [[ "$IDENTITIES" == *"\"$SIGN_IDENTITY\""* ]]; then
+  SIGN_AS="$SIGN_IDENTITY"
+else
+  SIGN_AS="-"
+  echo "Note: no \"$SIGN_IDENTITY\" certificate in the Keychain; using an ad-hoc signature." >&2
+fi
+
+# Signed from the inside out.
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
-codesign --force --sign - "$SPARKLE/XPCServices/Installer.xpc"
-codesign --force --sign - --preserve-metadata=entitlements "$SPARKLE/XPCServices/Downloader.xpc"
-codesign --force --sign - "$SPARKLE/Autoupdate"
-codesign --force --sign - "$SPARKLE/Updater.app"
-codesign --force --sign - "$APP/Contents/Frameworks/Sparkle.framework"
-codesign --force --sign - "$APP"
+codesign --force --sign "$SIGN_AS" "$SPARKLE/XPCServices/Installer.xpc"
+codesign --force --sign "$SIGN_AS" --preserve-metadata=entitlements "$SPARKLE/XPCServices/Downloader.xpc"
+codesign --force --sign "$SIGN_AS" "$SPARKLE/Autoupdate"
+codesign --force --sign "$SIGN_AS" "$SPARKLE/Updater.app"
+codesign --force --sign "$SIGN_AS" "$APP/Contents/Frameworks/Sparkle.framework"
+codesign --force --sign "$SIGN_AS" --identifier "$BUNDLE_ID" "$APP"
 codesign --verify --deep --strict "$APP"
 
 echo "Built $APP (version $VERSION)"

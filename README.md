@@ -2,7 +2,7 @@
 
 A coding coach that sits on top of your editor. Spotter lights the edge of the screen when it is on and shows a small bar under the notch where you say what you want to practice, then walks you through it one step at a time.
 
-Spotter is an early build. The step-by-step sessions are sample text for now; no AI model is connected yet.
+Spotter is an early build. Add your own Claude or ChatGPT API key in Settings to get real coaching steps; without one it shows sample steps.
 
 ## Install
 
@@ -10,14 +10,36 @@ Spotter is an early build. The step-by-step sessions are sample text for now; no
 2. Open it and drag Spotter into Applications.
 3. Open Spotter from Applications. It is not signed with an Apple Developer ID, so the first time macOS will refuse to open it: go to System Settings → Privacy & Security and choose **Open Anyway**.
 
-Spotter lives in the menu bar and has no Dock icon. Requires macOS 14 or later.
+Spotter shows in the Dock and the menu bar. Requires macOS 14 or later.
 
 ## Use
 
 - **Control-Option-S** shows or hides Spotter from anywhere.
 - Type a goal and press **Return** to start.
 - **←** and **→** move between steps. **Esc** cancels or closes.
-- The menu bar icon opens **Settings…**, where you pick the Signal or Quiet style.
+- While a step is showing, these work even when your editor is in front: **Control-Option-N** next, **Control-Option-B** back, **Control-Option-P** look at the screen again.
+- **Settings…** (in the Spotter menu or the menu bar icon) is where you pick the style, the AI, your editor, and whether Spotter may see your screen.
+
+## AI coach
+
+In **Settings…**, choose Claude or ChatGPT, pick a model, and paste your own API key. Spotter then asks that service to plan the steps for each goal you type. Without a key it shows sample steps.
+
+- The key is stored only in the macOS Keychain on your Mac.
+- The goal you type and the name of your editor are sent to the provider. Your screen is sent only if you turn on pointing (below).
+- Usage is billed to your own Anthropic or OpenAI account.
+- The first time a newly signed build reads the key, macOS asks once (choose **Always Allow**).
+
+## Pointing at things
+
+Turn on **Point at things on my screen** in Settings and Spotter will draw an arrow and a highlight at what to click or where to type for each step.
+
+- It works by taking a screenshot (without Spotter's own windows) when a session starts and at each step, and sending it to the AI you chose. It is off until you turn it on, and nothing is captured while it is off.
+- macOS asks for the Screen & System Audio Recording permission. After allowing it, quit and reopen Spotter.
+- The AI decides where to point, so it can be wrong, especially for small targets.
+
+## Starting from nothing
+
+If you ask to learn something and have no code for it yet, Spotter writes a small practice file with TODOs and offers to create it. Files go in a `Spotter Practice` folder in your home folder and open in your editor, or are shown in Finder when Spotter can't find an editor. Each step also comes with a one-line explanation of the idea behind it.
 
 ## Updates
 
@@ -41,6 +63,12 @@ Needs Xcode 15 or later.
 This builds the DMG, signs the update feed, and creates the GitHub release. Installed copies pick it up on their next check.
 
 Releases are signed with a private key kept in the login Keychain of the Mac that publishes them. Updates can only be published from a Mac that has that key, so back it up: `.build/artifacts/sparkle/Sparkle/bin/generate_keys -x <file>` exports it, and `generate_keys -f <file>` imports it on another Mac. Never commit that file.
+
+## Signing
+
+Builds are signed with a self-signed certificate named `Spotter Signing`, kept in the login Keychain of the Mac that builds them. It gives every build the same identity, so macOS keeps Spotter's Keychain and Screen Recording approvals across rebuilds and updates. Without it the build script falls back to an ad-hoc signature and macOS asks again after every build.
+
+It is not an Apple Developer ID: other Macs still show the "Open Anyway" warning on first launch. If the certificate is ever lost, create a new one with the same name; macOS will ask for the approvals once more and then remember them again.
 
 ## Layout
 

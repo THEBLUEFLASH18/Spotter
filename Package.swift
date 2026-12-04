@@ -15,8 +15,11 @@ let package = Package(
             path: "Sources/Spotter",
             linkerSettings: [
                 // Lets the binary find Sparkle.framework inside Spotter.app/Contents/Frameworks.
-                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
+                // And next to the bare binary, so development builds (.build/debug/Spotter) run too.
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path"])
             ]
-        )
+        ),
+        .testTarget(name: "SpotterTests", dependencies: ["Spotter"], path: "Tests/SpotterTests"),
     ]
 )

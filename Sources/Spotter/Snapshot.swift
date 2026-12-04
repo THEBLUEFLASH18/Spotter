@@ -11,6 +11,7 @@ enum Snapshot {
             ("Activated", "", .idle),
             ("Typing", goal, .idle),
             ("Thinking", goal, .thinking),
+            ("Starter", "Teach me Python loops", .starter),
             ("Step", goal, .step(1)),
         ]
         let sheet = VStack(spacing: 24) {
@@ -18,7 +19,11 @@ enum Snapshot {
                 HStack(spacing: 24) {
                     ForEach(Direction.allCases) { direction in
                         tile(label: "\(direction.title) · \(name)",
-                             session: Session(direction: direction, goal: text, phase: phase))
+                             session: Session(
+                                 direction: direction, goal: text, phase: phase,
+                                 pointer: phase == .step(1)
+                                     ? Planner.Target(rect: CGRect(x: 0.06, y: 0.72, width: 0.16, height: 0.1), label: "has_allergy function")
+                                     : nil))
                     }
                 }
             }
@@ -30,7 +35,7 @@ enum Snapshot {
         let renderer = ImageRenderer(content: AnyView(sheet))
         renderer.scale = 0.75
         if CommandLine.arguments.contains("--settings") {
-            renderer.content = AnyView(SettingsView(updater: nil).environmentObject(Session(direction: .signal)))
+            renderer.content = AnyView(SettingsView(updater: nil).environmentObject(Session(direction: .signal)).environmentObject(AISettings()).environmentObject(EditorSettings(observe: false)))
             renderer.scale = 1
         }
         guard let image = renderer.nsImage,
@@ -47,11 +52,13 @@ enum Snapshot {
                 Color(hex: 0x12161C)
                 Color(hex: 0x0C0E12).frame(height: 32)
                 EdgeGlowView()
+                PointerView()
                 CoachBar().padding(.top, 44)
             }
             .frame(width: 860, height: 270)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .environmentObject(session)
+            .environmentObject(EditorSettings(observe: false))
         }
     }
 }

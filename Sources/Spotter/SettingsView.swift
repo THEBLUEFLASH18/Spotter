@@ -36,6 +36,10 @@ struct SettingsView: View {
 
             Rectangle().fill(Theme.line).frame(height: 1)
 
+            AISection()
+
+            Rectangle().fill(Theme.line).frame(height: 1)
+
             if let updater {
                 UpdatesRow(updater: updater)
             } else {
@@ -182,5 +186,290 @@ private struct UpdatesRow: View {
                 .opacity(updater.canCheck ? 1 : 0.4)
                 .disabled(!updater.canCheck)
         }
+    }
+}
+
+// MARK: - AI coach
+
+/// Pick Claude or ChatGPT, choose a model, and store your own API key.
+private struct AISection: View {
+    @EnvironmentObject var ai: AISettings
+    @State private var draft = ""
+    @State private var status: Status?
+    @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
+
+    private enum Status: Equatable {
+        case good(String)
+        case bad(String)
+    }
+
+    var body: some View {
+        let provider = ai.provider
+        let saved = ai.hasKey[provider] == true
+
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("AI coach")
+                    .font(Theme.ui(20, .semibold))
+                    .foregroundStyle(Theme.paper)
+                Text("Spotter plans your steps with your own API key. Without one it shows sample steps.")
+                    .font(Theme.ui(13))
+                    .foregroundStyle(Theme.slate)
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    ForEach(AIProvider.allCases) { option in
+                        Button { ai.provider = option } label: {
+                            Text(option.title)
+                                .font(Theme.ui(13, option == provider ? .semibold : .medium))
+                                .foregroundStyle(option == provider ? Theme.ink : Theme.slate)
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 16)
+                                .background {
+                                    if option == provider { RoundedRectangle(cornerRadius: 7).fill(Theme.glow) }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(option == provider ? .isSelected : [])
+                    }
+                }
+                .padding(3)
+                .background(Theme.ink3, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line2, lineWidth: 1))
+
+                Picker("Model", selection: Binding(
+                    get: { ai.model(for: provider) },
+                    set: { ai.setModel($0, for: provider) }
+                )) {
+                    ForEach(provider.models) { model in
+                        Text(model.label).tag(model.id)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                SecureField(
+                    "",
+                    text: $draft,
+                    prompt: Text(saved ? "Key saved. Paste a new one to replace it." : "Paste your \(provider.company) API key (\(provider.keyPlaceholder))")
+                        .foregroundStyle(Theme.slate2)
+                )
+                .textFieldStyle(.plain)
+                .font(Theme.mono(12))
+                .foregroundStyle(Theme.paper)
+                .tint(Theme.mint)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 10)
+                .background(Theme.ink2, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line2, lineWidth: 1))
+                .onSubmit(save)
+
+                SettingsButton("Save", enabled: !draft.trimmingCharacters(in: .whitespaces).isEmpty, action: save)
+                SettingsButton(testing ? "Testing…" : "Test", enabled: saved && !testing, action: test)
+                SettingsButton("Remove", enabled: saved) {
+                    stopTest()
+                    ai.removeKey(for: provider)
+                    status = .good("Key removed from your Keychain.")
+                }
+            }
+
+            HStack(spacing: 6) {
+                switch status {
+                case .good(let text):
+                    Circle().fill(Theme.mint).frame(width: 6, height: 6)
+                    Text(text).foregroundStyle(Theme.slate)
+                case .bad(let text):
+                    Circle().fill(Theme.rose).frame(width: 6, height: 6)
+                    Text(text).foregroundStyle(Theme.rose)
+                case nil:
+                    Text(saved
+                        ? "Your key is stored in the macOS Keychain. Your goal text is sent to \(provider.company) when you start a session."
+                        : "The key is stored only in the macOS Keychain on this Mac.")
+                        .foregroundStyle(Theme.slate2)
+                    if !saved {
+                        Link("Get a key", destination: provider.keysPage)
+                            .foregroundStyle(Theme.cyan)
+                    }
+                }
+            }
+            .font(Theme.ui(12))
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+
+            EditorRow()
+            ScreenRow()
+        }
+        .onChange(of: ai.provider) {
+            stopTest()
+            draft = ""
+            status = nil
+        }
+    }
+
+    private func save() {
+        let provider = ai.provider
+        guard !draft.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        stopTest()
+        if ai.saveKey(draft, for: provider) {
+            draft = ""
+            status = .good("Key saved to your Keychain. Use Test to check it.")
+        } else {
+            status = .bad("Couldn’t save the key to your Keychain.")
+        }
+    }
+
+    /// A running test is about the old key, so its verdict must not land after a save, remove or switch.
+    private func stopTest() {
+        testTask?.cancel()
+        testTask = nil
+        testing = false
+    }
+
+    private func test() {
+        let provider = ai.provider
+        stopTest()
+        testing = true
+        status = nil
+        testTask = Task {
+            let result: Status
+            switch await ai.loadKey(for: provider) {
+            case .value(let key):
+                do {
+                    try await Planner.verify(provider: provider, key: key)
+                    result = .good("\(provider.title) accepted the key.")
+                } catch {
+                    result = .bad(Planner.describe(error))
+                }
+            case .notFound:
+                result = .bad("That key is no longer in your Keychain. Paste it again and save.")
+            case .denied:
+                result = .bad("macOS didn’t let Spotter read the key. Allow access when asked, or save the key again.")
+            }
+            guard !Task.isCancelled else { return }
+            status = result
+            testing = false
+        }
+    }
+}
+
+private struct SettingsButton: View {
+    let title: String
+    let enabled: Bool
+    let action: () -> Void
+
+    init(_ title: String, enabled: Bool = true, action: @escaping () -> Void) {
+        self.title = title
+        self.enabled = enabled
+        self.action = action
+    }
+
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(Theme.ui(13, .medium))
+            .foregroundStyle(Theme.paper)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .background(Theme.ink3, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line2, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.4)
+            .disabled(!enabled)
+    }
+}
+
+/// Which editor you code in: picked from the list, or left for Spotter to notice on its own.
+private struct EditorRow: View {
+    @EnvironmentObject var editors: EditorSettings
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Editor")
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+
+            Picker("Editor", selection: $editors.choice) {
+                Text("Detect automatically").tag(EditorSettings.automatic)
+                Divider()
+                ForEach(Editor.all) { editor in
+                    Text(editor.name).tag(editor.id)
+                }
+                Divider()
+                Text("Other (don’t tell the AI)").tag(EditorSettings.none)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+
+            Text(note)
+                .font(Theme.ui(12))
+                .foregroundStyle(Theme.slate2)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 4)
+    }
+
+    private var note: String {
+        if editors.isAutomatic {
+            return editors.detectedAppName.map { "Spotter noticed \($0). The AI is told which editor you use." }
+                ?? "No editor seen yet. Open yours and Spotter will pick it up."
+        }
+        if editors.choice == EditorSettings.none { return "The AI isn’t told which editor you use." }
+        return "The AI is told which editor you use."
+    }
+}
+
+/// Lets Spotter look at the screen so it can point at things. Off until the learner switches it on.
+private struct ScreenRow: View {
+    @EnvironmentObject var ai: AISettings
+    @State private var allowed = ScreenCapture.hasPermission
+    private let refresh = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Toggle("Point at things on my screen", isOn: $ai.seesScreen)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(Theme.mint)
+                    .font(Theme.ui(13, .medium))
+                    .foregroundStyle(Theme.paper)
+                Spacer(minLength: 0)
+                if ai.seesScreen && !allowed {
+                    SettingsButton("Open System Settings") { ScreenCapture.openSystemSettings() }
+                }
+            }
+            Text(note)
+                .font(Theme.ui(12))
+                .foregroundStyle(ai.seesScreen && !allowed ? Theme.amber : Theme.slate2)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 4)
+        .onChange(of: ai.seesScreen) { _, on in
+            // Ask macOS for permission the moment the learner opts in.
+            if on && !ScreenCapture.hasPermission { ScreenCapture.requestPermission() }
+            allowed = ScreenCapture.hasPermission
+        }
+        .onReceive(refresh) { _ in allowed = ScreenCapture.hasPermission }
+    }
+
+    private var note: String {
+        if !ai.seesScreen {
+            return "When on, Spotter takes a screenshot at each step and sends it to \(ai.provider.company) so it can draw an arrow at what to click or where to type. Off: nothing on your screen is ever captured."
+        }
+        if !allowed {
+            return "macOS hasn’t allowed it yet. Turn on Spotter under Screen & System Audio Recording, then quit and reopen Spotter."
+        }
+        return "On. A screenshot of your screen (without Spotter’s own windows) is sent to \(ai.provider.company) when a session starts and at each step. Needs an API key."
     }
 }

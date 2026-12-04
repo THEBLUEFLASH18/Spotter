@@ -8,6 +8,8 @@ FEED_URL="https://github.com/${GITHUB_REPO}/releases/latest/download/appcast.xml
 # of the Mac that publishes releases (created by Sparkle's generate_keys).
 SPARKLE_PUBLIC_KEY="dA+aJA/XeCaxxdVgrK1OeALGXOMSQfPKmUeHi85skNI="
 SPARKLE_BIN=".build/artifacts/sparkle/Sparkle/bin"
+# Name of the code-signing certificate in the login Keychain (see README, "Signing").
+SIGN_IDENTITY="Spotter Signing"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # SPOTTER_VERSION and SPOTTER_DIST exist so a test build can be made without touching VERSION or dist/.

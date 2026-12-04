@@ -6,44 +6,28 @@ MainActor.assumeIsolated {
         exit(Snapshot.write(to: arguments[flag + 1]) ? 0 : 1)
     }
 
+    // `Spotter --capture-test out.jpg` saves one screenshot exactly as it would be sent to the AI.
+    if let flag = arguments.firstIndex(of: "--capture-test"), flag + 1 < arguments.count {
+        let path = arguments[flag + 1]
+        _ = NSApplication.shared
+        Task { @MainActor in
+            do {
+                guard let screen = NSScreen.main else { throw Planner.Failure(message: "No display found.") }
+                let image = try await ScreenCapture.capture(screen, limits: (2576, 4784))
+                try image.data.write(to: URL(fileURLWithPath: path))
+                print("captured \(image.width)x\(image.height), \(image.data.count) bytes, screen \(Int(screen.frame.width))x\(Int(screen.frame.height)) points")
+                exit(0)
+            } catch {
+                print("capture failed: \(Planner.describe(error))")
+                exit(1)
+            }
+        }
+        RunLoop.main.run()
+    }
+
     let app = NSApplication.shared
     let controller = OverlayController()
     app.delegate = controller
-    app.setActivationPolicy(.accessory) // menu bar only, no Dock icon
-    app.mainMenu = makeMainMenu()
+    app.setActivationPolicy(.regular) // shows in the Dock, with its own menu bar
     app.run()
-}
-
-/// Never shown (Spotter has no menu bar of its own), but AppKit routes Cmd-V, Cmd-C,
-/// Cmd-A and friends through these items, so text fields need it to exist.
-@MainActor
-func makeMainMenu() -> NSMenu {
-    let main = NSMenu()
-
-    let appItem = NSMenuItem()
-    let appMenu = NSMenu()
-    appMenu.addItem(withTitle: "Quit Spotter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    appItem.submenu = appMenu
-    main.addItem(appItem)
-
-    let fileItem = NSMenuItem()
-    let fileMenu = NSMenu(title: "File")
-    fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-    fileItem.submenu = fileMenu
-    main.addItem(fileItem)
-
-    let editItem = NSMenuItem()
-    let editMenu = NSMenu(title: "Edit")
-    editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-    let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
-    redo.keyEquivalentModifierMask = [.command, .shift]
-    editMenu.addItem(.separator())
-    editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-    editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-    editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-    editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-    editItem.submenu = editMenu
-    main.addItem(editItem)
-
-    return main
 }

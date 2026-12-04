@@ -1,0 +1,414 @@
+import XCTest
+@testable import Spotter
+
+final class PlannerTests: XCTestCase {
+    func json(_ request: URLRequest) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+    }
+
+    private func data(_ object: Any) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+    // MARK: Requests
+
+    func testClaudeRequest() throws {
+        let request = try Planner.planRequest(provider: .claude, model: "claude-opus-5-5", key: "test-key", goal: "Learn closures")
+        XCTAssertEqual(request.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "test-key")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-version"), "2026-10-21")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-beta"), "server-side-fallback-2026-07-01")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+
+        let body = try json(request)
+        XCTAssertEqual(body["model"] as? String, "claude-opus-5-5")
+        XCTAssertEqual(body["fallbacks"] as? String, "default")
+        XCTAssertNil(body["temperature"])
+        XCTAssertNil(body["thinking"])
+        let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages[0]["role"] as? String, "user")
+        XCTAssertEqual(messages[0]["content"] as? String, "Learn closures")
+        let config = try XCTUnwrap(body["output_config"] as? [String: Any])
+        XCTAssertEqual(config["effort"] as? String, "low")
+        let format = try XCTUnwrap(config["format"] as? [String: Any])
+        XCTAssertEqual(format["type"] as? String, "json_schema")
+        let schema = try XCTUnwrap(format["schema"] as? [String: Any])
+        XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+        XCTAssertEqual(Set(schema["required"] as? [String] ?? []), ["summary", "starter", "steps"])
+    }
+
+    func testClaudeModelWithoutFallbackOmitsIt() throws {
+        let request = try Planner.planRequest(provider: .claude, model: "claude-haiku-5-5", key: "k", goal: "g")
+        XCTAssertNil(request.value(forHTTPHeaderField: "anthropic-beta"))
+        XCTAssertNil(try json(request)["fallbacks"])
+    }
+
+    func testOpenAIRequest() throws {
+        let request = try Planner.planRequest(provider: .openai, model: "gpt-6.2-astra", key: "test-key", goal: "Learn closures")
+        XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/responses")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
+        XCTAssertNil(request.value(forHTTPHeaderField: "x-api-key"))
+
+        let body = try json(request)
+        XCTAssertEqual(body["model"] as? String, "gpt-6.2-astra")
+        XCTAssertEqual(body["input"] as? String, "Learn closures")
+        XCTAssertEqual(body["store"] as? Bool, false)
+        XCTAssertNil(body["temperature"])
+        XCTAssertNil(body["response_format"])
+        let format = try XCTUnwrap((body["text"] as? [String: Any])?["format"] as? [String: Any])
+        XCTAssertEqual(format["type"] as? String, "json_schema")
+        XCTAssertEqual(format["strict"] as? Bool, true)
+        XCTAssertNotNil(format["name"])
+        XCTAssertNotNil(format["schema"])
+    }
+
+    func testEveryListedModelBuildsARequest() throws {
+        for provider in AIProvider.allCases {
+            XCTAssertFalse(provider.models.isEmpty)
+            XCTAssertEqual(provider.defaultModel, provider.models[0].id)
+            for model in provider.models {
+                XCTAssertNoThrow(try Planner.planRequest(provider: provider, model: model.id, key: "k", goal: "g"))
+            }
+        }
+    }
+
+    func testKeyNeverAppearsInTheBodyOrURL() throws {
+        for provider in AIProvider.allCases {
+            let request = try Planner.planRequest(provider: provider, model: provider.defaultModel, key: "SECRET-KEY-123", goal: "g")
+            XCTAssertFalse(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains("SECRET-KEY-123"))
+            XCTAssertFalse(try XCTUnwrap(request.url).absoluteString.contains("SECRET-KEY-123"))
+            let verify = Planner.verifyRequest(provider: provider, key: "SECRET-KEY-123")
+            XCTAssertFalse(try XCTUnwrap(verify.url).absoluteString.contains("SECRET-KEY-123"))
+            XCTAssertEqual(verify.httpMethod, "GET")
+        }
+    }
+
+    // MARK: Responses
+
+    func testClaudeSuccess() throws {
+        let body = data([
+            "stop_reason": "end_turn",
+            "content": [
+                ["type": "thinking", "thinking": ""],
+                ["type": "text", "text": planJSON(["  Open the file. ", "", "Call `map`."])],
+            ],
+        ])
+        XCTAssertEqual(try stepTexts(provider: .claude, status: 200, data: body), ["Open the file.", "Call `map`."])
+    }
+
+    func testClaudeRefusal() {
+        let body = data(["stop_reason": "refusal", "content": []])
+        XCTAssertThrowsError(try stepTexts(provider: .claude, status: 200, data: body)) {
+            XCTAssertTrue(Planner.describe($0).contains("declined"))
+        }
+    }
+
+    func testClaudeTruncated() {
+        let body = data(["stop_reason": "max_tokens", "content": [["type": "text", "text": #"{"steps": ["Open"#]]])
+        XCTAssertThrowsError(try stepTexts(provider: .claude, status: 200, data: body)) {
+            XCTAssertTrue(Planner.describe($0).contains("cut off"))
+        }
+    }
+
+    func testOpenAISuccessSkipsReasoningItems() throws {
+        let body = data([
+            "status": "completed",
+            "output": [
+                ["type": "reasoning", "summary": []],
+                ["type": "message", "role": "assistant", "content": [
+                    ["type": "output_text", "text": planJSON(["One", "Two"])],
+                ]],
+            ],
+        ])
+        XCTAssertEqual(try stepTexts(provider: .openai, status: 200, data: body), ["One", "Two"])
+    }
+
+    func testOpenAIRefusal() {
+        let body = data(["status": "completed", "output": [
+            ["type": "message", "content": [["type": "refusal", "refusal": "No."]]],
+        ]])
+        XCTAssertThrowsError(try stepTexts(provider: .openai, status: 200, data: body)) {
+            XCTAssertTrue(Planner.describe($0).contains("declined"))
+        }
+    }
+
+    func testOpenAIIncompleteWithNoText() {
+        let body = data(["status": "incomplete", "incomplete_details": ["reason": "max_output_tokens"], "output": []])
+        XCTAssertThrowsError(try stepTexts(provider: .openai, status: 200, data: body)) {
+            XCTAssertTrue(Planner.describe($0).contains("cut off"))
+        }
+    }
+
+    func testEmptyStepsIsAnError() {
+        let body = data(["stop_reason": "end_turn", "content": [["type": "text", "text": planJSON([])]]])
+        XCTAssertThrowsError(try stepTexts(provider: .claude, status: 200, data: body))
+    }
+
+    func testStepsAreCapped() throws {
+        let many = (1...20).map { "Step \($0)" }
+        XCTAssertEqual(try Planner.decodePlan(planJSON(many)).steps.count, Planner.maxSteps)
+    }
+
+    func testNotJSONIsAnError() {
+        XCTAssertThrowsError(try stepTexts(provider: .openai, status: 200, data: Data("<html>".utf8)))
+    }
+
+    // MARK: Errors
+
+    func testBadKey() {
+        let claude = data(["type": "error", "error": ["type": "authentication_error", "message": "invalid x-api-key"]])
+        XCTAssertTrue(Planner.failure(provider: .claude, status: 401, data: claude).message.contains("API key"))
+        let openai = data(["error": ["message": "Incorrect API key provided: sk-abc", "type": "invalid_request_error", "param": NSNull(), "code": "invalid_api_key"], "status": 401])
+        let message = Planner.failure(provider: .openai, status: 401, data: openai).message
+        XCTAssertTrue(message.contains("API key"))
+        XCTAssertFalse(message.contains("sk-abc"), "provider text that echoes part of a key must not be shown")
+    }
+
+    func testOutOfCreditAndRateLimit() {
+        let quota = data(["error": ["message": "You exceeded your current quota", "type": "insufficient_quota", "code": "insufficient_quota"]])
+        XCTAssertTrue(Planner.failure(provider: .openai, status: 429, data: quota).message.contains("out of credit"))
+        let rate = data(["type": "error", "error": ["type": "rate_limit_error", "message": "Too many requests"]])
+        XCTAssertTrue(Planner.failure(provider: .claude, status: 429, data: rate).message.contains("rate-limiting"))
+        let credit = data(["type": "error", "error": ["type": "invalid_request_error", "message": "Your credit balance is too low to access the API."]])
+        XCTAssertTrue(Planner.failure(provider: .claude, status: 400, data: credit).message.contains("out of credit"))
+    }
+
+    func testServerErrorAndUnknownBody() {
+        XCTAssertTrue(Planner.failure(provider: .claude, status: 529, data: Data()).message.contains("trouble"))
+        XCTAssertTrue(Planner.failure(provider: .openai, status: 418, data: Data("nope".utf8)).message.contains("418"))
+    }
+
+    func testOfflineDescription() {
+        XCTAssertTrue(Planner.describe(URLError(.notConnectedToInternet)).contains("offline"))
+    }
+}
+
+extension PlannerTests {
+    func testSpendLimitsAreNotCalledRateLimits() {
+        let anthropic = try! JSONSerialization.data(withJSONObject: ["type": "error", "error": [
+            "type": "rate_limit_error",
+            "message": "You have reached your API usage limits: your organization has crossed its monthly API usage threshold.",
+            "details": ["error_code": "enforced_spend_limit_reached"],
+        ]])
+        let a = Planner.failure(provider: .claude, status: 429, data: anthropic).message
+        XCTAssertTrue(a.contains("spending limit"), a)
+
+        for code in ["organization_spend_limit_exceeded", "project_spend_limit_exceeded", "api_key_spend_limit_exceeded"] {
+            let body = try! JSONSerialization.data(withJSONObject: ["error": ["message": "Limit reached", "type": "insufficient_quota", "code": code]])
+            let m = Planner.failure(provider: .openai, status: 429, data: body).message
+            XCTAssertTrue(m.contains("spending limit"), m)
+        }
+        let exhausted = try! JSONSerialization.data(withJSONObject: ["error": ["message": "No credit left", "type": "insufficient_quota", "code": "credit_balance_exhausted"]])
+        XCTAssertTrue(Planner.failure(provider: .openai, status: 429, data: exhausted).message.contains("out of credit"))
+    }
+}
+
+extension PlannerTests {
+    func testEditorIsAddedToThePromptOnlyWhenKnown() throws {
+        XCTAssertEqual(Planner.userMessage(goal: "Learn closures", editor: nil), "Learn closures")
+        XCTAssertEqual(Planner.userMessage(goal: "Learn closures", editor: ""), "Learn closures")
+        XCTAssertEqual(Planner.userMessage(goal: "Learn closures", editor: "Xcode"), "Learn closures\n\nEditor: Xcode")
+
+        let claude = try Planner.planRequest(provider: .claude, model: "claude-opus-5-5", key: "k", goal: "g", editor: "VS Code")
+        let messages = try XCTUnwrap(json(claude)["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages[0]["content"] as? String, "g\n\nEditor: VS Code")
+        let openai = try Planner.planRequest(provider: .openai, model: "gpt-6.2-astra", key: "k", goal: "g", editor: "VS Code")
+        XCTAssertEqual(try json(openai)["input"] as? String, "g\n\nEditor: VS Code")
+    }
+
+    func testEditorMatching() {
+        XCTAssertEqual(Editor.detectable("com.microsoft.VSCode")?.id, "vscode")
+        XCTAssertEqual(Editor.detectable("com.jetbrains.pycharm")?.id, "jetbrains")
+        XCTAssertEqual(Editor.detectable("com.apple.dt.Xcode")?.id, "xcode")
+        XCTAssertNil(Editor.detectable("com.apple.Terminal"), "terminals are a manual choice only")
+        XCTAssertNil(Editor.detectable("com.apple.Safari"))
+        XCTAssertNil(Editor.detectable(nil))
+        XCTAssertEqual(Set(Editor.all.map(\.id)).count, Editor.all.count, "editor ids must be unique")
+    }
+}
+
+extension PlannerTests {
+    func testNonEditorsUnderAnEditorPrefixAreIgnored() {
+        XCTAssertNil(Editor.detectable("com.jetbrains.toolbox"))
+        XCTAssertNil(Editor.detectable("com.jetbrains.gateway"))
+        XCTAssertEqual(Editor.detectable("com.jetbrains.intellij")?.id, "jetbrains")
+        XCTAssertEqual(Editor.detectable("com.rstudio.desktop")?.id, "rstudio")
+    }
+}
+
+
+// MARK: - Helpers
+
+/// A plan reply in the shape both providers are asked for.
+func planJSON(_ steps: [String], starter: (String, String)? = nil, summary: String = "") -> String {
+    let object: [String: Any] = [
+        "summary": summary,
+        "starter": ["needed": starter != nil, "filename": starter?.0 ?? "", "content": starter?.1 ?? ""],
+        "steps": steps.map { ["text": $0, "why": ""] },
+    ]
+    return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+}
+
+func stepTexts(provider: AIProvider, status: Int, data: Data) throws -> [String] {
+    try Planner.plan(provider: provider, status: status, data: data).steps.map(\.text)
+}
+
+// MARK: - Starting from nothing, and pointing
+
+final class TeachingTests: XCTestCase {
+    private func body(_ request: URLRequest) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+    }
+    private let image = Planner.Image(data: Data([1, 2, 3]), mediaType: "image/jpeg", width: 1512, height: 982)
+
+    func testPlanCarriesWhyAndStarter() throws {
+        let text = ##"{"summary":"Write a for loop.","starter":{"needed":true,"filename":"loops.py","content":"# TODO\n"},"steps":[{"text":"Open the file.","why":"So you know the layout."}]}"##
+        let plan = try Planner.decodePlan(text)
+        XCTAssertEqual(plan.summary, "Write a for loop.")
+        XCTAssertEqual(plan.starter, Planner.Starter(filename: "loops.py", content: "# TODO\n"))
+        XCTAssertEqual(plan.steps, [Planner.Step(text: "Open the file.", why: "So you know the layout.")])
+    }
+
+    func testStarterIgnoredWhenNotNeededOrEmpty() throws {
+        XCTAssertNil(try Planner.decodePlan(planJSON(["One"])).starter)
+        XCTAssertNil(try Planner.decodePlan(planJSON(["One"], starter: ("a.py", "   "))).starter)
+        XCTAssertNil(try Planner.decodePlan(planJSON(["One"], starter: ("", "print(1)"))).starter)
+        XCTAssertNotNil(try Planner.decodePlan(planJSON(["One"], starter: ("a.py", "print(1)"))).starter)
+    }
+
+    func testPlanSchemaIsStrictForBothProviders() {
+        func check(_ schema: [String: Any], _ path: String) {
+            guard schema["type"] as? String == "object" else {
+                if let items = schema["items"] as? [String: Any] { check(items, path + "[]") }
+                return
+            }
+            let properties = schema["properties"] as? [String: Any] ?? [:]
+            XCTAssertEqual(schema["additionalProperties"] as? Bool, false, path)
+            XCTAssertEqual(Set(schema["required"] as? [String] ?? []), Set(properties.keys), "every property must be required at \(path)")
+            for (name, value) in properties {
+                let child = value as? [String: Any] ?? [:]
+                for banned in ["minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems"] {
+                    XCTAssertNil(child[banned], "\(banned) is not accepted by both providers at \(path).\(name)")
+                }
+                check(child, path + "." + name)
+            }
+        }
+        check(Planner.planSchema, "plan")
+        check(Planner.targetSchema, "target")
+    }
+
+    func testPlanRequestWithScreenshot() throws {
+        let claude = try body(Planner.planRequest(provider: .claude, model: "claude-opus-5-5", key: "k", goal: "g", image: image))
+        let content = try XCTUnwrap((claude["messages"] as? [[String: Any]])?.first?["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["text", "image"])
+        let source = try XCTUnwrap(content[1]["source"] as? [String: Any])
+        XCTAssertEqual(source["type"] as? String, "base64")
+        XCTAssertEqual(source["media_type"] as? String, "image/jpeg")
+        XCTAssertEqual(source["data"] as? String, "AQID")
+
+        let openai = try body(Planner.planRequest(provider: .openai, model: "gpt-6.2-astra", key: "k", goal: "g", image: image))
+        let input = try XCTUnwrap((openai["input"] as? [[String: Any]])?.first)
+        XCTAssertEqual(input["role"] as? String, "user")
+        let parts = try XCTUnwrap(input["content"] as? [[String: Any]])
+        XCTAssertEqual(parts.map { $0["type"] as? String }, ["input_text", "input_image"])
+        XCTAssertEqual(parts[1]["image_url"] as? String, "data:image/jpeg;base64,AQID")
+        XCTAssertEqual(parts[1]["detail"] as? String, "original")
+    }
+
+    func testPointingRequest() throws {
+        for provider in AIProvider.allCases {
+            let request = try Planner.pointingRequest(
+                provider: provider, model: provider.defaultModel, key: "k", goal: "Learn loops",
+                step: "Click Run", editor: "VS Code", image: image)
+            let text = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertTrue(text.contains("1512x982"), "the image size must be stated so pixel answers line up")
+            XCTAssertTrue(text.contains("Click Run"))
+            XCTAssertTrue(text.contains("screen_target") || provider == .claude)
+        }
+    }
+
+    func testTargetIsNormalisedAndClamped() throws {
+        let t = try XCTUnwrap(Planner.target(found: true, x: 756, y: 491, width: 100, height: 40, label: " Run button ", imageWidth: 1512, imageHeight: 982))
+        XCTAssertEqual(t.label, "Run button")
+        XCTAssertEqual(t.rect.midX, 0.5, accuracy: 0.001)
+        XCTAssertEqual(t.rect.midY, 0.5, accuracy: 0.001)
+        XCTAssertEqual(t.rect.width, 100.0 / 1512, accuracy: 0.0001)
+
+        // Near the corner the box is pulled back inside the image.
+        let corner = try XCTUnwrap(Planner.target(found: true, x: 1510, y: 2, width: 60, height: 60, label: "x", imageWidth: 1512, imageHeight: 982))
+        XCTAssertLessThanOrEqual(corner.rect.maxX, 1.0001)
+        XCTAssertGreaterThanOrEqual(corner.rect.minY, 0)
+
+        XCTAssertNil(Planner.target(found: false, x: 10, y: 10, width: 10, height: 10, label: "", imageWidth: 100, imageHeight: 100))
+        XCTAssertNil(Planner.target(found: true, x: 5000, y: 10, width: 10, height: 10, label: "", imageWidth: 100, imageHeight: 100), "outside the image")
+        XCTAssertNil(Planner.target(found: true, x: 50, y: 50, width: 95, height: 95, label: "", imageWidth: 100, imageHeight: 100), "most of the screen is not a target")
+        // A zero-size answer still gets a visible box.
+        let dot = try XCTUnwrap(Planner.target(found: true, x: 50, y: 50, width: 0, height: 0, label: "", imageWidth: 1000, imageHeight: 1000))
+        XCTAssertGreaterThan(dot.rect.width, 0)
+    }
+
+    func testTargetParsedFromBothProviders() throws {
+        let answer = #"{"found":true,"x":100,"y":200,"width":40,"height":20,"label":"Explorer"}"#
+        let claude = try JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": answer]]])
+        XCTAssertEqual(try Planner.target(provider: .claude, status: 200, data: claude, image: image)?.label, "Explorer")
+        let openai = try JSONSerialization.data(withJSONObject: ["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": answer]]]]])
+        XCTAssertEqual(try Planner.target(provider: .openai, status: 200, data: openai, image: image)?.label, "Explorer")
+        let none = try JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": #"{"found":false,"x":0,"y":0,"width":0,"height":0,"label":""}"#]]])
+        XCTAssertNil(try Planner.target(provider: .claude, status: 200, data: none, image: image))
+    }
+
+    func testFittedSizeMatchesDocumentedExamples() {
+        // From Anthropic's vision docs: 1920x1080 is unchanged on the high-resolution tier and 1456x819 on standard.
+        let high = Planner.fittedSize(width: 1920, height: 1080, maxEdge: 2576, maxTokens: 4784)
+        XCTAssertEqual([high.width, high.height], [1920, 1080])
+        let standard = Planner.fittedSize(width: 1920, height: 1080, maxEdge: 1568, maxTokens: 1568)
+        XCTAssertEqual([standard.width, standard.height], [1456, 819])
+        let big = Planner.fittedSize(width: 3840, height: 2160, maxEdge: 2576, maxTokens: 4784)
+        XCTAssertEqual([big.width, big.height], [2576, 1449])
+        // A MacBook screen in points fits as it is.
+        let laptop = Planner.fittedSize(width: 1512, height: 982, maxEdge: 2576, maxTokens: 4784)
+        XCTAssertEqual([laptop.width, laptop.height], [1512, 982])
+        let tall = Planner.fittedSize(width: 1080, height: 1920, maxEdge: 1568, maxTokens: 1568)
+        XCTAssertEqual([tall.width, tall.height], [819, 1456])
+    }
+
+    func testSafeFileNames() {
+        XCTAssertEqual(PracticeFiles.safeName("loops.py"), "loops.py")
+        XCTAssertEqual(PracticeFiles.safeName("../../.ssh/authorized_keys"), "authorized_keys.txt")
+        XCTAssertEqual(PracticeFiles.safeName("/etc/passwd"), "passwd.txt")
+        XCTAssertEqual(PracticeFiles.safeName(".zshrc"), "zshrc.txt")
+        XCTAssertEqual(PracticeFiles.safeName("run.command"), "run_command.txt")
+        XCTAssertEqual(PracticeFiles.safeName("evil.app"), "evil_app.txt")
+        XCTAssertEqual(PracticeFiles.safeName(""), "practice.txt")
+        XCTAssertEqual(PracticeFiles.safeName("a:b*c?.js"), "a_b_c_.js")
+        XCTAssertEqual(PracticeFiles.safeName("C:\\Users\\x\\main.swift"), "main.swift")
+        XCTAssertLessThanOrEqual(PracticeFiles.safeName(String(repeating: "a", count: 300) + ".py").count, 64)
+    }
+
+    func testWritingAStarterNeverOverwritesOrEscapes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let starter = Planner.Starter(filename: "../../escape.py", content: "print('hi')\n")
+        let first = try PracticeFiles.write(starter, goal: "Learn Python loops!", in: root)
+        let second = try PracticeFiles.write(starter, goal: "Learn Python loops!", in: root)
+        XCTAssertNotEqual(first.file, second.file)
+        XCTAssertNotEqual(first.folder, second.folder, "each session gets its own folder")
+        XCTAssertEqual(first.file.lastPathComponent, "escape.py")
+        XCTAssertEqual(second.file.lastPathComponent, "escape.py", "the saved name is always the name shown")
+        XCTAssertTrue(first.file.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path))
+        XCTAssertTrue(first.folder.lastPathComponent.hasSuffix("learn-python-loops"))
+        XCTAssertEqual(try String(contentsOf: first.file, encoding: .utf8), "print('hi')\n")
+        XCTAssertThrowsError(try PracticeFiles.write(Planner.Starter(filename: "big.py", content: String(repeating: "x", count: 300_000)), goal: "g", in: root))
+    }
+
+    func testArrowStaysOnScreen() {
+        let bounds = CGSize(width: 1512, height: 982)
+        for box in [CGRect(x: 0, y: 0, width: 40, height: 40), CGRect(x: 1470, y: 940, width: 40, height: 40),
+                    CGRect(x: 736, y: 471, width: 40, height: 40), CGRect(x: 0, y: 470, width: 48, height: 48)] {
+            let g = ArrowGeometry(box: box, bounds: bounds)
+            XCTAssertTrue(CGRect(origin: .zero, size: bounds).contains(g.tail), "\(box)")
+            XCTAssertFalse(box.contains(g.tip), "the tip stops short of the box, \(box)")
+            XCTAssertFalse(g.direction.dx.isNaN || g.direction.dy.isNaN)
+        }
+    }
+}
