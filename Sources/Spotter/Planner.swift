@@ -104,6 +104,19 @@ enum Planner {
     using the real names. Without that line, give the command with the file name alone. Give the file a \
     name with no spaces.
 
+    Using the editor itself: the goal may be about the editor or its tools instead of code, such as how \
+    to add, rename or delete a file or folder, open or change a setting, install an extension, open the \
+    terminal, or run or debug a file. Teach these the same way, by having the learner do it. Make each \
+    step ONE action on ONE control, and name that control the way it appears on screen together with \
+    where it is, such as "Click the New File icon at the top of the Explorer sidebar" or "Click the gear \
+    at the bottom-left and choose Settings". Spotter draws a highlight box around the control each step \
+    names, so a step that needs two clicks becomes two steps: opening a menu is one step and choosing \
+    from it is the next. Say what the action does and what the learner should see afterwards. Set check \
+    to false for these steps and starter.needed to false unless the goal also needs a practice file. If a \
+    step would delete or overwrite something, say so plainly and have them try it on a practice file, \
+    never on their own work. In a coding session too, whenever a step needs a button, menu or panel \
+    (creating the file, saving, opening the terminal, pressing Run), name that control and where it is.
+
     "summary" is one short sentence saying what the learner will be able to do by the end.
 
     A screenshot of the learner's screen may be attached. Use it only to understand what they have open \
@@ -137,11 +150,24 @@ enum Planner {
     static let pointingInstructions = """
     You help a coding coach point at things on a learner's screen. You get the learner's goal, the step \
     they are on, and a screenshot of their screen. Find the ONE place on the screenshot the learner \
-    should look at or click to do this step: a button, icon, menu, file in the sidebar, tab, terminal, \
-    or the line or region of code in the editor where they should read or type.
+    should look at or click to do this step: a button, toolbar icon, menu-bar item, menu entry, setting, \
+    checkbox, text field, file or folder in the sidebar, tab, panel, the terminal, or the line or region \
+    of code in the editor where they should read or type.
+
+    When the step tells the learner to click, open, choose, press, add, create, rename, delete or change \
+    something in the editor's own interface, the place is that control, not the code. Pick what they must \
+    click FIRST from the screen as it is now: if the item is inside a menu or panel that is not open yet, \
+    box the thing that opens it (the menu-bar item, the gear, the sidebar icon); if the menu or panel is \
+    already open, box the entry inside it. Some controls only appear when the mouse is over an area, such \
+    as the New File and New Folder icons in a sidebar header; if you can't see the control itself, box \
+    the header or row where it appears and say so in the label, such as "Hover here for New File".
 
     Answer with the centre of that place and its size, in absolute pixel coordinates of the screenshot \
-    (origin top-left, x to the right, y down). Make the box tight around the target. "label" is two to \
+    (origin top-left, x to the right, y down). The box is drawn on the learner's screen as a highlight, so make it \
+    fit the target: for a button, icon, tab or file, tight around it. For code, cover the whole line from \
+    its first character to its last (not the line number or the empty space after it), or all of the \
+    lines when the step is about several lines next to each other, such as a whole function. For a place \
+    to type new code, cover the empty line or the TODO comment where it goes. "label" is two to \
     five words naming it, such as "Run button" or "has_allergy function".
 
     If the step is about thinking or reading with no specific place to point, or the place isn't visible \

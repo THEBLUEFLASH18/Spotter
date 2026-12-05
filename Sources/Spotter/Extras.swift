@@ -18,6 +18,53 @@ enum VideoDestination: String, CaseIterable, Identifiable {
     }
 }
 
+/// How Spotter marks the place to look at on the learner's screen.
+enum PointerStyle: String, CaseIterable, Identifiable {
+    /// A highlight box around the place, like a screenshot selection.
+    case box
+    /// The same box with an arrow pointing at it.
+    case arrow
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .box: return "A highlight box"
+        case .arrow: return "A box and an arrow"
+        }
+    }
+}
+
+/// The colour of the highlight box.
+enum PointerColour: String, CaseIterable, Identifiable {
+    /// Follows the learning mode: yellow for Learn, red-orange for Rebuild, green-blue for Practice.
+    case mode
+    case yellow, pink, blue, green, white
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .mode: return "Match the mode"
+        case .yellow: return "Yellow"
+        case .pink: return "Pink"
+        case .blue: return "Blue"
+        case .green: return "Green"
+        case .white: return "White"
+        }
+    }
+
+    /// The fixed colour, or nil when the box follows the mode.
+    var fixed: Color? {
+        switch self {
+        case .mode: return nil
+        case .yellow: return Color(hex: 0xFFD60A)
+        case .pink: return Color(hex: 0xFF4FA3)
+        case .blue: return Color(hex: 0x4CC2FF)
+        case .green: return Color(hex: 0x3DDC84)
+        case .white: return Color(hex: 0xFFFFFF)
+        }
+    }
+}
+
 /// Preferences for the newer extras: the mascot, reading aloud, videos, and the bar's own size.
 @MainActor
 final class ExtrasSettings: ObservableObject {
@@ -47,6 +94,10 @@ final class ExtrasSettings: ObservableObject {
         }
     }
 
+    /// How the place to look at is marked, and in what colour.
+    @Published var pointerStyle: PointerStyle { didSet { Self.store.set(pointerStyle.rawValue, forKey: "pointerStyle") } }
+    @Published var pointerColour: PointerColour { didSet { Self.store.set(pointerColour.rawValue, forKey: "pointerColour") } }
+
     static let mascotSizes: ClosedRange<Double> = 70...280
     static let barWidths: ClosedRange<Double> = 360...1000
 
@@ -60,6 +111,8 @@ final class ExtrasSettings: ObservableObject {
         speechSpeed = min(max(store.object(forKey: "speechSpeed") as? Double ?? 1, Self.speechSpeeds.lowerBound), Self.speechSpeeds.upperBound)
         findsVideos = store.bool(forKey: "videosEnabled")
         videoDestination = store.string(forKey: "videoDestination").flatMap(VideoDestination.init(rawValue:)) ?? .spotter
+        pointerStyle = store.string(forKey: "pointerStyle").flatMap(PointerStyle.init(rawValue:)) ?? .box
+        pointerColour = store.string(forKey: "pointerColour").flatMap(PointerColour.init(rawValue:)) ?? .mode
         barWidth = (store.object(forKey: "barWidth") as? Double).map { min(max($0, Self.barWidths.lowerBound), Self.barWidths.upperBound) }
     }
 

@@ -443,6 +443,7 @@ private struct EditorRow: View {
 /// Lets Spotter look at the screen so it can point at things. Off until the learner switches it on.
 private struct ScreenRow: View {
     @EnvironmentObject var ai: AISettings
+    @EnvironmentObject var extras: ExtrasSettings
     @State private var allowed = ScreenCapture.hasPermission
     private let refresh = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -465,6 +466,7 @@ private struct ScreenRow: View {
                 .foregroundStyle(ai.seesScreen && !allowed ? Theme.amber : Theme.slate2)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
+            if ai.seesScreen { markRow }
         }
         .padding(.top, 4)
         .onChange(of: ai.seesScreen) { _, on in
@@ -475,9 +477,39 @@ private struct ScreenRow: View {
         .onReceive(refresh) { _ in allowed = ScreenCapture.hasPermission }
     }
 
+    /// How the place is marked: a box or a box with an arrow, and the box's colour.
+    private var markRow: some View {
+        HStack(spacing: 10) {
+            Text("Mark the spot with")
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+            Picker("Mark the spot with", selection: $extras.pointerStyle) {
+                ForEach(PointerStyle.allCases) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            Text("Colour")
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+            Picker("Highlight colour", selection: $extras.pointerColour) {
+                ForEach(PointerColour.allCases) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .strokeBorder(extras.pointerColour.fixed.map { AnyShapeStyle($0) } ?? AnyShapeStyle(Theme.glowDiagonal), lineWidth: 2)
+                .frame(width: 30, height: 16)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
+    }
+
     private var note: String {
         if !ai.seesScreen {
-            return "When on, Spotter takes a screenshot at each step and sends it to \(ai.provider.company) so it can draw an arrow at what to click or where to type. Off: nothing on your screen is ever captured."
+            return "When on, Spotter takes a screenshot at each step and sends it to \(ai.provider.company) so it can highlight what to click or where to type. Off: nothing on your screen is ever captured."
         }
         if !allowed {
             return "macOS hasn’t allowed it yet. Turn on Spotter under Screen & System Audio Recording, then quit and reopen Spotter."

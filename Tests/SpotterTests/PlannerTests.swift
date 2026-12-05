@@ -966,3 +966,60 @@ final class ResumeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 }
+
+final class HighlightBoxTests: XCTestCase {
+    private let screen = CGSize(width: 1440, height: 900)
+
+    func testBoxCoversTheTargetWithRoomAround() {
+        let box = HighlightBox.frame(for: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.02), in: screen)
+        XCTAssertEqual(box, CGRect(x: 355, y: 445, width: 730, height: 28))
+    }
+
+    func testTinyTargetStillGetsAVisibleBox() {
+        let box = HighlightBox.frame(for: CGRect(x: 0.5, y: 0.5, width: 0, height: 0), in: screen)
+        XCTAssertGreaterThanOrEqual(box.width, 22)
+        XCTAssertGreaterThanOrEqual(box.height, 22)
+        XCTAssertEqual(box.midX, 720, accuracy: 0.01)
+    }
+
+    func testBoxStaysOnScreen() {
+        let box = HighlightBox.frame(for: CGRect(x: 0.9, y: 0.95, width: 0.3, height: 0.2), in: screen)
+        XCTAssertLessThanOrEqual(box.maxX, screen.width)
+        XCTAssertLessThanOrEqual(box.maxY, screen.height)
+    }
+
+    func testBoxAtAnEdgeKeepsItsSmallestSizeAndStaysOnScreen() {
+        let whole = CGRect(origin: .zero, size: screen)
+        for rect in [CGRect(x: 0, y: 0, width: 0, height: 0), CGRect(x: 1, y: 1, width: 0, height: 0),
+                     CGRect(x: 0, y: 0, width: 16.0 / 1440, height: 16.0 / 900),
+                     CGRect(x: 1.2, y: 0.5, width: 0.05, height: 0.05)] {
+            let box = HighlightBox.frame(for: rect, in: screen)
+            XCTAssertGreaterThanOrEqual(box.width, 22, "\(rect)")
+            XCTAssertGreaterThanOrEqual(box.height, 22, "\(rect)")
+            XCTAssertTrue(whole.contains(box), "\(rect)")
+        }
+    }
+
+    func testOverhangingBoxIsClippedNotMoved() {
+        let box = HighlightBox.frame(for: CGRect(x: 0.9, y: 0.95, width: 0.3, height: 0.2), in: screen)
+        XCTAssertEqual(box.minX, 0.9 * 1440 - 5, accuracy: 0.01)
+    }
+
+    func testTagSitsAboveTheBox() {
+        let origin = HighlightBox.tagOrigin(box: CGRect(x: 300, y: 400, width: 500, height: 28),
+                                            tag: CGSize(width: 120, height: 26), bounds: screen)
+        XCTAssertEqual(origin, CGPoint(x: 300, y: 368))
+    }
+
+    func testTagGoesBelowWhenThereIsNoRoomAbove() {
+        let origin = HighlightBox.tagOrigin(box: CGRect(x: 300, y: 10, width: 500, height: 28),
+                                            tag: CGSize(width: 120, height: 26), bounds: screen)
+        XCTAssertEqual(origin.y, 44)
+    }
+
+    func testTagIsPulledBackFromTheRightEdge() {
+        let origin = HighlightBox.tagOrigin(box: CGRect(x: 1400, y: 400, width: 36, height: 28),
+                                            tag: CGSize(width: 120, height: 26), bounds: screen)
+        XCTAssertEqual(origin.x, 1314)
+    }
+}

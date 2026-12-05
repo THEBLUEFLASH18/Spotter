@@ -72,8 +72,9 @@ Drag the bar by its background to put it anywhere, and drag its right edge to ma
 
 ## Pointing at things
 
-Turn on **Point at things on my screen** in Settings and Spotter will draw an arrow and a highlight at what to click or where to type for each step.
+Turn on **Point at things on my screen** in Settings and Spotter will draw a highlight box around what to click or where to type for each step: a button, a file, or the whole line of code. Under the switch you can add an arrow to the box and pick its colour: **Match the mode** (yellow for Learn, red-orange for Rebuild, green-blue for Practice) or one fixed colour.
 
+- It is not only for code. Ask how to do something in your editor, such as "show me how to add and delete files in VS Code" or "where are the settings", and Spotter walks you through it one click per step, boxing each button, menu or setting in turn.
 - It works by taking a screenshot (without Spotter's own windows) when a session starts and at each step, and sending it to the AI you chose. It is off until you turn it on, and nothing is captured while it is off.
 - macOS asks for the Screen & System Audio Recording permission. After allowing it, quit and reopen Spotter.
 - The AI decides where to point, so it can be wrong, especially for small targets.

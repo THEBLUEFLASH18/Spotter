@@ -179,7 +179,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         edge.contentView = NSHostingView(rootView: ZStack {
             EdgeGlowView()
             PointerView()
-        }.environmentObject(session))
+        }.environmentObject(session).environmentObject(extras))
 
         panel = KeyPanel(contentRect: NSRect(origin: .zero, size: panelSize),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
