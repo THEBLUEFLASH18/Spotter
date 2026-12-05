@@ -380,7 +380,7 @@ final class TeachingTests: XCTestCase {
         XCTAssertEqual(PracticeFiles.safeName("run.command"), "run_command.txt")
         XCTAssertEqual(PracticeFiles.safeName("evil.app"), "evil_app.txt")
         XCTAssertEqual(PracticeFiles.safeName(""), "practice.txt")
-        XCTAssertEqual(PracticeFiles.safeName("a:b*c?.js"), "a_b_c_.js")
+        XCTAssertEqual(PracticeFiles.safeName("a:b*c?.js"), "a_b_c.js")
         XCTAssertEqual(PracticeFiles.safeName("C:\\Users\\x\\main.swift"), "main.swift")
         XCTAssertLessThanOrEqual(PracticeFiles.safeName(String(repeating: "a", count: 300) + ".py").count, 64)
     }
@@ -396,7 +396,7 @@ final class TeachingTests: XCTestCase {
         XCTAssertEqual(first.file.lastPathComponent, "escape.py")
         XCTAssertEqual(second.file.lastPathComponent, "escape.py", "the saved name is always the name shown")
         XCTAssertTrue(first.file.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path))
-        XCTAssertTrue(first.folder.lastPathComponent.hasSuffix("learn-python-loops"))
+        XCTAssertTrue(first.folder.lastPathComponent.hasSuffix("-python-loops"), first.folder.lastPathComponent)
         XCTAssertEqual(try String(contentsOf: first.file, encoding: .utf8), "print('hi')\n")
         XCTAssertThrowsError(try PracticeFiles.write(Planner.Starter(filename: "big.py", content: String(repeating: "x", count: 300_000)), goal: "g", in: root))
     }
@@ -710,5 +710,78 @@ extension ModeAndCheckTests {
         XCTAssertTrue(Planner.checkInstructions.contains("as last SAVED to disk"))
         XCTAssertTrue(Planner.checkMessage(goal: "g", step: "s", editor: nil, files: [(name: "a.py", content: "x")]).contains("as last saved"))
         XCTAssertTrue(Planner.instructions.contains("The Mode line decides this"))
+    }
+}
+
+
+final class RunnablePathTests: XCTestCase {
+    private let day = Date(timeIntervalSince1970: 1_796_342_400) // a fixed date
+
+    func testFolderNamesHaveNoSpacesAndNameTheTopic() {
+        for goal in ["I want to learn about Sets", "i want to practice sets", "Teach me how Python for loops work",
+                     "help me with SQL joins please", "Sets"] {
+            let name = PracticeFiles.folderName(goal: goal, date: day)
+            XCTAssertFalse(name.contains(" "), name)
+            XCTAssertFalse(name.hasSuffix("-"), name)
+        }
+        XCTAssertTrue(PracticeFiles.folderName(goal: "I want to learn about Sets", date: day).hasSuffix("-sets"))
+        XCTAssertTrue(PracticeFiles.folderName(goal: "Teach me how Python for loops work", date: day).hasSuffix("-python-loops"))
+        // Nothing but filler: keep the words rather than end up with no name.
+        XCTAssertTrue(PracticeFiles.folderName(goal: "I want to learn", date: day).hasSuffix("-i-want-to-learn"))
+        // No usable characters at all: just the date.
+        XCTAssertEqual(PracticeFiles.folderName(goal: "!!!", date: day).count, 10)
+    }
+
+    func testFileNamesHaveNoSpaces() {
+        XCTAssertEqual(PracticeFiles.safeName("sets practice.js"), "sets-practice.js")
+        XCTAssertEqual(PracticeFiles.safeName("  my file .py"), "my-file.py")
+        XCTAssertFalse(PracticeFiles.safeName("a b c d.swift").contains(" "))
+    }
+
+    func testTheWholePathCanBePastedIntoATerminalUnquoted() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-run-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let starter = Planner.Starter(filename: "sets practice.js", content: "console.log(1)\n")
+        let expected = PracticeFiles.nextFolderName(goal: "I want to learn about Sets", in: root)
+        let first = try PracticeFiles.write(starter, goal: "I want to learn about Sets", in: root)
+        XCTAssertEqual(first.folder.lastPathComponent, expected, "the name told to the AI is the name used")
+        let relative = first.folder.lastPathComponent + "/" + first.file.lastPathComponent
+        XCTAssertFalse(relative.contains(" "), relative)
+        // A second session on the same day gets its own, still space-free, folder.
+        let nextName = PracticeFiles.nextFolderName(goal: "I want to learn about Sets", in: root)
+        XCTAssertNotEqual(nextName, expected)
+        XCTAssertFalse(nextName.contains(" "))
+        let second = try PracticeFiles.write(starter, goal: "I want to learn about Sets", in: root)
+        XCTAssertEqual(second.folder.lastPathComponent, nextName)
+    }
+
+    func testSubfolderReachesThePrompt() throws {
+        let message = Planner.userMessage(goal: "Sets", editor: "VS Code", mode: .learn, subfolder: "2026-12-04-sets")
+        XCTAssertEqual(message, "Sets\n\nMode: learn\nPractice subfolder: 2026-12-04-sets\nEditor: VS Code")
+        XCTAssertTrue(Planner.instructions.contains("Practice subfolder"))
+        let request = try Planner.planRequest(provider: .claude, model: "claude-opus-5-5", key: "k", goal: "Sets", subfolder: "2026-12-04-sets")
+        XCTAssertTrue(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains("Practice subfolder: 2026-12-04-sets"))
+    }
+
+    func testCorrectHasItsOwnGreen() {
+        for mode in Mode.allCases { XCTAssertNotEqual(mode.accent, Accent.correct) }
+    }
+}
+
+extension RunnablePathTests {
+    func testThePromisedSubfolderIsUsedWhenStillFree() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-pref-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let starter = Planner.Starter(filename: "a.py", content: "print(1)\n")
+        let kept = try PracticeFiles.write(starter, goal: "Sets", in: root, preferredFolder: "2026-01-01-sets")
+        XCTAssertEqual(kept.folder.lastPathComponent, "2026-01-01-sets")
+        // Taken now: falls back to a fresh name rather than writing into someone else's folder.
+        let other = try PracticeFiles.write(starter, goal: "Sets", in: root, preferredFolder: "2026-01-01-sets")
+        XCTAssertNotEqual(other.folder.lastPathComponent, "2026-01-01-sets")
+        // A name that tries to leave the practice folder is ignored.
+        let safe = try PracticeFiles.write(starter, goal: "Sets", in: root, preferredFolder: "../escape")
+        XCTAssertEqual(safe.folder.deletingLastPathComponent().standardizedFileURL.path, root.standardizedFileURL.path)
     }
 }

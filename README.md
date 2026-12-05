@@ -43,6 +43,26 @@ Command-1, 2 and 3 pick a mode from the keyboard.
 
 When you press Next on a step that asks for code, the AI reads your saved practice file (and your screen, if pointing is on) and says whether the step is done. If it isn't, it says what to look at without giving the answer; press Next again to move on regardless. Save your file first: the AI only sees what is saved. Turn this off in Settings with **Check my work before moving on**.
 
+## The mascot
+
+Spotter's cloud mascot lives in its own small see-through window, in the bottom-right corner to begin with. It rests while it waits, works out while Spotter thinks or checks your work, celebrates when a step is right, and dances for a moment when you finish a session.
+
+- It reads each step, and what the check said, aloud in your Mac's own voice. Click the mascot to stop it, or to hear the step again.
+- Turn the mascot or its voice off, or change its size, in Settings under **Mascot**.
+
+## Videos
+
+Turn on **Offer videos for steps** in Settings and each step gets a **Show me a video** link. Spotter searches YouTube, and the AI picks a video and the moment in it that explains the step.
+
+- Videos play in a small Spotter window that stays on top of your code and can be moved and resized. Settings can open them in Brave or your default browser instead.
+- It needs a free open-source helper, [yt-dlp](https://github.com/yt-dlp/yt-dlp). Choose **Download helper** in Settings and your Mac fetches it from the project's GitHub releases (about 35 MB), Spotter checks it against the published checksum, and keeps it in `~/Library/Application Support/Spotter/bin`. A copy installed with Homebrew works too.
+- What leaves your Mac for this: a search phrase goes to YouTube; video titles, chapters and captions go to the AI you chose; and the player loads from YouTube. Spotter never signs in and never downloads videos.
+- This reads YouTube the way a browser does, not through an official YouTube service, so it can stop working when YouTube changes things.
+
+## Moving things around
+
+Drag the bar by its background to put it anywhere, and drag its right edge to make it wider or narrower. The mascot and the video window can be dragged and, for the video, resized. **Reset Window Positions** in the Spotter menu puts everything back.
+
 ## Pointing at things
 
 Turn on **Point at things on my screen** in Settings and Spotter will draw an arrow and a highlight at what to click or where to type for each step.
@@ -92,3 +112,5 @@ It is not an Apple Developer ID: other Macs still show the "Open Anyway" warning
 - `design/`: the design reference and tokens the interface was built from
 - `scripts/`: build, DMG and release scripts
 - `assets/AppIcon.png`: the app icon
+- `assets/Mascot/`: the mascot's animation frames, made by `scripts/make-mascot-frames.py`
+- `THIRD-PARTY-NOTICES.md`: credits for the open-source projects Spotter builds on

@@ -41,6 +41,21 @@ if [[ -f assets/AppIcon.png ]]; then
   ICON_KEY="<key>CFBundleIconFile</key><string>AppIcon</string>"
 fi
 
+# The mascot's animation frames, and the credits for the open-source projects Spotter builds on.
+if [[ -d assets/Mascot ]]; then
+  ditto assets/Mascot "$APP/Contents/Resources/Mascot"
+fi
+if [[ -f THIRD-PARTY-NOTICES.md ]]; then
+  cp THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md"
+fi
+# Sparkle's licence asks that its text travel with every copy of the framework.
+SPARKLE_LICENSE=".build/artifacts/sparkle/Sparkle/LICENSE"
+if [[ ! -f "$SPARKLE_LICENSE" ]]; then
+  echo "Sparkle's LICENSE file is missing at $SPARKLE_LICENSE; refusing to build without it." >&2
+  exit 1
+fi
+cp "$SPARKLE_LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

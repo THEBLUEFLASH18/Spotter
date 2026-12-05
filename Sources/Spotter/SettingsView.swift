@@ -40,6 +40,14 @@ struct SettingsView: View {
 
             Rectangle().fill(Theme.line).frame(height: 1)
 
+            MascotSection()
+
+            Rectangle().fill(Theme.line).frame(height: 1)
+
+            VideoSection()
+
+            Rectangle().fill(Theme.line).frame(height: 1)
+
             if let updater {
                 UpdatesRow(updater: updater)
             } else {
@@ -521,5 +529,195 @@ private struct CheckRow: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 4)
+    }
+}
+
+// MARK: - Mascot
+
+private struct MascotSection: View {
+    @EnvironmentObject var extras: ExtrasSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Mascot")
+                    .font(Theme.ui(20, .semibold))
+                    .foregroundStyle(Theme.paper)
+                Text("Spotter’s cloud works out while Spotter thinks, celebrates when a step is right, and can read each step to you. Drag it anywhere on screen.")
+                    .font(Theme.ui(13))
+                    .foregroundStyle(Theme.slate)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 24) {
+                Toggle("Show the mascot", isOn: $extras.showsMascot)
+                Toggle("Read steps aloud", isOn: $extras.readsAloud)
+                    .disabled(!extras.showsMascot)
+                Spacer(minLength: 0)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(Theme.mint)
+            .font(Theme.ui(13, .medium))
+            .foregroundStyle(Theme.paper)
+
+            HStack(spacing: 10) {
+                Text("Size")
+                    .font(Theme.ui(13, .medium))
+                    .foregroundStyle(Theme.paper)
+                Slider(value: $extras.mascotSize, in: ExtrasSettings.mascotSizes)
+                    .controlSize(.small)
+                    .tint(Theme.mint)
+                    .frame(width: 220)
+                    .disabled(!extras.showsMascot)
+                Spacer(minLength: 0)
+            }
+            if !MascotAssets.shared.isAvailable {
+                Text("The mascot’s artwork is missing from this build.")
+                    .font(Theme.ui(12))
+                    .foregroundStyle(Theme.amber)
+            } else if extras.readsAloud {
+                Text("It uses your Mac’s own voice. Better-sounding voices can be added in System Settings › Accessibility › Spoken Content. Click the mascot to stop it, or to hear the step again.")
+                    .font(Theme.ui(12))
+                    .foregroundStyle(Theme.slate2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+// MARK: - Videos
+
+/// "Show me a video": turned on here, along with the free helper it needs and where videos open.
+private struct VideoSection: View {
+    @EnvironmentObject var extras: ExtrasSettings
+    @State private var helper = VideoHelper.locate()
+    @State private var version: String?
+    @State private var progress: Double?
+    @State private var problem: String?
+    @State private var braveInstalled = ExtrasSettings.braveURL != nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Videos")
+                    .font(Theme.ui(20, .semibold))
+                    .foregroundStyle(Theme.paper)
+                Text("Adds “Show me a video” under each step. Spotter searches YouTube, and the AI picks a video and the moment in it that explains the step.")
+                    .font(Theme.ui(13))
+                    .foregroundStyle(Theme.slate)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Toggle("Offer videos for steps", isOn: $extras.findsVideos)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(Theme.mint)
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+
+            if extras.findsVideos {
+                helperRow
+                destinationRow
+                Text("Spotter reads YouTube’s search results and captions the way a browser does, not through an official YouTube service, so this can stop working when YouTube changes things. It never signs in and never downloads videos.")
+                    .font(Theme.ui(12))
+                    .foregroundStyle(Theme.slate2)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task(id: helper) {
+            version = nil
+            if let helper { version = await VideoHelper.version(of: helper) }
+        }
+    }
+
+    @ViewBuilder
+    private var helperRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Circle().fill(helper == nil ? Theme.amber : Theme.mint).frame(width: 6, height: 6)
+                Text(helper == nil
+                    ? "Needs a free helper, yt-dlp, to search YouTube."
+                    : "Helper ready: yt-dlp\(version.map { " " + $0 } ?? "").")
+                    .font(Theme.ui(12))
+                    .foregroundStyle(Theme.slate)
+                Spacer(minLength: 8)
+                if let progress {
+                    ProgressView(value: progress).frame(width: 120).controlSize(.small).tint(Theme.mint)
+                } else {
+                    SettingsButton(helper == nil ? "Download helper" : "Update helper", action: download)
+                }
+            }
+            if helper == nil, progress == nil {
+                Text("Downloads yt-dlp (about 35 MB), free open-source software, from its official GitHub page, checks it against the published checksum, and keeps it in Spotter’s own folder. Or install it yourself with Homebrew: brew install yt-dlp.")
+                    .font(Theme.ui(12))
+                    .foregroundStyle(Theme.slate2)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let problem {
+                Text(problem)
+                    .font(Theme.ui(12))
+                    .foregroundStyle(Theme.rose)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var destinationRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text("Open videos in")
+                    .font(Theme.ui(13, .medium))
+                    .foregroundStyle(Theme.paper)
+                Picker("Open videos in", selection: $extras.videoDestination) {
+                    Text(VideoDestination.spotter.title).tag(VideoDestination.spotter)
+                    Text(braveInstalled ? "Brave" : "Brave (not installed)").tag(VideoDestination.brave)
+                    Text(VideoDestination.browser.title).tag(VideoDestination.browser)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                Spacer(minLength: 0)
+            }
+            Group {
+                switch extras.videoDestination {
+                case .spotter:
+                    Text("A small window that stays on top of your code. Move and resize it freely; its title bar has a button to open the same moment in \(braveInstalled ? "Brave" : "your browser").")
+                case .brave where !braveInstalled:
+                    HStack(spacing: 6) {
+                        Text("Brave is a free browser that blocks most ads and trackers, including on YouTube. Until it’s installed, videos open in your default browser.")
+                        Link("Get Brave", destination: ExtrasSettings.braveDownloadPage).foregroundStyle(Theme.cyan)
+                    }
+                case .brave:
+                    Text("Videos open in Brave at the right moment. For a floating picture, use Brave’s own picture-in-picture button on the video; another app can’t switch that on for you.")
+                case .browser:
+                    Text("Videos open in your default browser at the right moment.")
+                }
+            }
+            .font(Theme.ui(12))
+            .foregroundStyle(Theme.slate2)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear { braveInstalled = ExtrasSettings.braveURL != nil }
+    }
+
+    private func download() {
+        problem = nil
+        progress = 0
+        Task {
+            do {
+                let installed = try await VideoHelper.install { value in
+                    Task { @MainActor in progress = value }
+                }
+                helper = installed
+                version = await VideoHelper.version(of: installed)
+            } catch {
+                problem = (error as? VideoError)?.message ?? error.localizedDescription
+            }
+            progress = nil
+        }
     }
 }

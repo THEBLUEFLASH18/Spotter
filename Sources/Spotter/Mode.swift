@@ -7,6 +7,8 @@ struct Accent: Equatable {
 
     static let practice = Accent(primary: Color(hex: 0x3EF2B0), secondary: Color(hex: 0x2BC4FF))
     static let learn = Accent(primary: Color(hex: 0xFFD84D), secondary: Color(hex: 0xFFA53D))
+    /// "That's right": a plain green, distinct from every mode's own colours.
+    static let correct = Accent(primary: Color(hex: 0x4ADE80), secondary: Color(hex: 0x22C55E))
     static let rebuild = Accent(primary: Color(hex: 0xFF5D5D), secondary: Color(hex: 0xFF9A4D))
 }
 

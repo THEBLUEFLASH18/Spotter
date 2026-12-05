@@ -15,13 +15,16 @@ enum PracticeFiles {
     /// Reduces a model-supplied name to one safe file name: no folders, no hidden files, a known extension.
     static func safeName(_ raw: String) -> String {
         let last = raw.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? ""
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._- "))
-        var name = String(last.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
-            .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
+        // Spaces become dashes: a file name with a space breaks an unquoted terminal command.
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        var name = String(last.trimmingCharacters(in: .whitespaces).unicodeScalars.map {
+            allowed.contains($0) ? Character($0) : ($0 == " " ? "-" : "_")
+        })
+        .trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
         if name.isEmpty { name = "practice" }
 
         var ext = (name as NSString).pathExtension.lowercased()
-        var stem = (name as NSString).deletingPathExtension
+        var stem = (name as NSString).deletingPathExtension.trimmingCharacters(in: CharacterSet(charactersIn: "-_. "))
         if stem.isEmpty { stem = "practice" }
         if !allowedExtensions.contains(ext) {
             // Keep the unfamiliar ending visible in the name, but save as plain text.
@@ -39,28 +42,52 @@ enum PracticeFiles {
         let words = goal.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
-            .prefix(5)
-            .joined(separator: "-")
-        let slug = String(words.prefix(40))
-        return slug.isEmpty ? formatter.string(from: date) : "\(formatter.string(from: date)) \(slug)"
+        // Name the folder after the topic ("sets"), not the request ("i-want-to-learn-about").
+        let topic = words.filter { !fillerWords.contains($0) }
+        let slug = String((topic.isEmpty ? words : topic).prefix(4).joined(separator: "-").prefix(40))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        // No spaces anywhere: a path with a space breaks when pasted into a terminal unquoted.
+        return slug.isEmpty ? formatter.string(from: date) : "\(formatter.string(from: date))-\(slug)"
+    }
+
+    private static let fillerWords: Set<String> = [
+        "i", "we", "me", "my", "you", "want", "wanna", "would", "like", "need", "to", "learn", "learning", "teach",
+        "practice", "practise", "practicing", "help", "about", "how", "do", "does", "the", "a", "an", "with", "on",
+        "in", "of", "for", "please", "can", "could", "some", "get", "know", "what", "is", "are", "start", "started",
+        "using", "use", "and", "work", "works", "understand", "show", "explain", "let", "s", "more", "better",
+    ]
+
+    /// The session folder name that `write` will use next for this goal: the base name, or with a number
+    /// added when that folder already exists.
+    static func nextFolderName(goal: String, in root: URL) -> String {
+        let base = folderName(goal: goal)
+        var name = base
+        var counter = 2
+        while FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path), counter < 1000 {
+            name = "\(base)-\(counter)"
+            counter += 1
+        }
+        return name
     }
 
     /// Writes the starter into its own subfolder of the learner's practice folder and returns (folder, file).
     /// Never overwrites.
-    static func write(_ starter: Planner.Starter, goal: String, in root: URL) throws -> (folder: URL, file: URL) {
+    /// `preferredFolder` is the subfolder name already promised to the AI; it is used if still free.
+    static func write(
+        _ starter: Planner.Starter, goal: String, in root: URL, preferredFolder: String? = nil
+    ) throws -> (folder: URL, file: URL) {
         let data = Data(starter.content.utf8)
         guard !data.isEmpty, data.count <= maxBytes else {
             throw Planner.Failure(message: "The practice file was empty or too large to save.")
         }
         let manager = FileManager.default
         // Each session gets a folder of its own, so the file always keeps the name the learner was shown.
-        let base = folderName(goal: goal)
-        var folder = root.appendingPathComponent(base, isDirectory: true)
-        var counter = 2
-        while manager.fileExists(atPath: folder.path), counter < 1000 {
-            folder = root.appendingPathComponent("\(base) \(counter)", isDirectory: true)
-            counter += 1
+        var name = nextFolderName(goal: goal, in: root)
+        if let preferredFolder, !preferredFolder.isEmpty, !preferredFolder.contains("/"),
+           !manager.fileExists(atPath: root.appendingPathComponent(preferredFolder).path) {
+            name = preferredFolder
         }
+        let folder = root.appendingPathComponent(name, isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent(safeName(starter.filename))
         // The result must still be inside the session folder, whatever the name was.

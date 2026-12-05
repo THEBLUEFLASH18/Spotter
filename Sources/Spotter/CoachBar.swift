@@ -11,13 +11,18 @@ struct CoachBar: View {
             case .quiet: QuietBar()
             }
         }
+        // Rebuild when the glow colour changes: several pieces read it without watching the session.
+        .id(session.accentKey)
         .animation(Theme.calm(0.22), value: session.phase)
+        .animation(Theme.calm(0.5), value: session.celebrating)
     }
 }
 
 struct SignalBar: View {
     @EnvironmentObject var session: Session
+    @EnvironmentObject var extras: ExtrasSettings
     private let radius: CGFloat = 14
+    static let defaultWidth: Double = 540
 
     var body: some View {
         let thinking = session.phase == .thinking
@@ -32,8 +37,11 @@ struct SignalBar: View {
             case .failed(let message): FailedRow(message: message, size: 13, leading: 14, trailing: 12) { SpotMark().saturation(0).opacity(0.6) }
             }
         }
-        .frame(width: 540)
+        .frame(width: CGFloat(extras.barWidth ?? SignalBar.defaultWidth))
+        // Drag the bar anywhere by its background; its right edge resizes it.
+        .background(WindowDragArea())
         .background(Theme.signalSurface, in: shape)
+        .overlay(alignment: .trailing) { ResizeGrip(defaultWidth: SignalBar.defaultWidth) }
         .overlay {
             if thinking {
                 shape.strokeBorder(Theme.line2, lineWidth: 1)
@@ -127,6 +135,7 @@ struct SignalBar: View {
             .padding(.horizontal, 14)
 
             StepBody(step: session.steps[i], size: 14)
+                .allowsHitTesting(false) // so a press on the text drags the bar
                 .padding(.top, 8)
                 .padding(.leading, 14)
                 .padding(.trailing, 14)
@@ -207,6 +216,8 @@ private struct SignalButton: ButtonStyle {
 
 struct QuietBar: View {
     @EnvironmentObject var session: Session
+    @EnvironmentObject var extras: ExtrasSettings
+    static let defaultWidth: Double = 480
     private let radius: CGFloat = 12
 
     var body: some View {
@@ -221,8 +232,10 @@ struct QuietBar: View {
             case .failed(let message): FailedRow(message: message, size: 13, leading: 14, trailing: 10) { GlowDot().saturation(0).opacity(0.6) }
             }
         }
-        .frame(width: 480)
+        .frame(width: CGFloat(extras.barWidth ?? QuietBar.defaultWidth))
+        .background(WindowDragArea())
         .background(GlassBackground())
+        .overlay(alignment: .trailing) { ResizeGrip(defaultWidth: QuietBar.defaultWidth) }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.line2, lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 20, y: 12)
@@ -281,6 +294,7 @@ struct QuietBar: View {
             .padding(.horizontal, 14)
 
             StepBody(step: session.steps[i], size: 13)
+                .allowsHitTesting(false)
                 .padding(.top, 6)
                 .padding(.leading, 14)
                 .padding(.trailing, 14)
@@ -430,9 +444,9 @@ struct StarterText: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if ["vscode", "cursor", "windsurf"].contains(editors.currentID ?? "") {
                     // In Restricted Mode the editor switches extensions off, comment colours included.
-                    Text("The first time, your editor may open this folder in Restricted Mode, with extensions and comment colours off. Choose Trust when it asks, or click “Restricted Mode” at its bottom-left.")
+                    Text("The first time, your editor will ask whether you trust this folder. Say yes: until you do, it keeps extensions off, so comments have no colour. You only do this once.")
                         .font(Theme.ui(11))
-                        .foregroundStyle(Theme.slate2)
+                        .foregroundStyle(Theme.slate)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
@@ -488,10 +502,34 @@ struct StepStatus: View {
                     }
                 }
                 pointing
+                if session.offersVideo { video }
             }
         }
         .font(Theme.ui(12))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "Show me a video": finds a YouTube explanation of this step and opens it at the right moment.
+    @ViewBuilder
+    private var video: some View {
+        switch session.video {
+        case .idle:
+            link("▶ Show me a video") { session.findVideo() }
+        case .searching:
+            line(Theme.cyan, pulsing: true) { Text("Finding a video and the right moment in it…").foregroundStyle(Theme.slate) }
+        case .playing(let message):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                line(Theme.mint) {
+                    Text("▶ " + message).foregroundStyle(Theme.slate).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+                link("Another") { session.findVideo() }
+            }
+        case .failed(let message):
+            line(Theme.rose) {
+                Text(message).foregroundStyle(Theme.rose).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            }
+            link("Try again") { session.findVideo() }
+        }
     }
 
     @ViewBuilder
@@ -534,6 +572,7 @@ struct StepStatus: View {
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
             content()
         }
+        .allowsHitTesting(false)
     }
 
     private func link(_ title: String, action: @escaping () -> Void) -> some View {
@@ -579,5 +618,40 @@ struct ModePicker: View {
                 .padding(.leading, 4)
             Spacer(minLength: 0)
         }
+    }
+}
+
+/// A thin handle on the bar's right edge: drag to make the bar wider or narrower, double-click to reset.
+struct ResizeGrip: View {
+    @EnvironmentObject var extras: ExtrasSettings
+    let defaultWidth: Double
+    @State private var startWidth: Double?
+    @State private var hovering = false
+
+    var body: some View {
+        Capsule()
+            .fill(Theme.slate.opacity(hovering || startWidth != nil ? 0.9 : 0.35))
+            .frame(width: 3, height: 18)
+            .frame(width: 12)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                hovering = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { value in
+                        let base = startWidth ?? (extras.barWidth ?? defaultWidth)
+                        startWidth = base
+                        // The bar stays centred, so it grows on both sides at once.
+                        let wanted = base + 2 * Double(value.translation.width)
+                        extras.barWidth = min(max(wanted, ExtrasSettings.barWidths.lowerBound), ExtrasSettings.barWidths.upperBound)
+                    }
+                    .onEnded { _ in startWidth = nil }
+            )
+            .onTapGesture(count: 2) { extras.barWidth = nil }
+            .help("Drag to resize the bar. Double-click to go back to its usual width.")
+            .accessibilityLabel("Resize the bar")
     }
 }

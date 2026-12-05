@@ -78,10 +78,18 @@ final class OverlayController: NSObject, NSApplicationDelegate {
     private let ai = AISettings()
     private let editors = EditorSettings()
     private let practice = PracticeSettings()
+    private let extras = ExtrasSettings()
+    private let narrator = Narrator()
+    private lazy var mascot = MascotController(session: session, extras: extras, narrator: narrator)
+    private lazy var videos = VideoPlayerController(extras: extras)
+    private var watches: [AnyCancellable] = []
+    private var placing = false
+    private static let barPlacementKey = "barPosition"
 
     /// Transparent margin around the bar so its glow isn't clipped by the window.
     private let glowMargin: CGFloat = 90
-    private let panelSize = NSSize(width: 760, height: 480)
+    /// Wide enough for the bar at its widest plus its glow; the empty parts are see-through and click-through.
+    private let panelSize = NSSize(width: CGFloat(ExtrasSettings.barWidths.upperBound) + 220, height: 600)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if Updater.isAvailable { updater = Updater() }
@@ -106,7 +114,14 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMainMenu()
         buildWindows()
         buildStatusItem()
-        session.onDismiss = { [weak self] in self?.hide() }
+        session.onDismiss = { [weak self] completed in self?.hide(completed: completed) }
+        session.extras = extras
+        session.playVideo = { [weak self] id, start, title in
+            guard let self else { return }
+            self.videos.play(id: id, start: start, title: title, level: Int(CGWindowLevelForKey(.statusWindow)) + 2)
+        }
+        videos.onFallback = { [weak self] message in self?.session.noteVideo(message) }
+        watchForNarration()
 
         // Control-Option-S toggles the overlay from anywhere. (Control-Option-Space is taken
         // by macOS for switching keyboard input sources.)
@@ -139,6 +154,13 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         show()
         // `Spotter --settings` opens Settings straight away (handy when working on that window).
         if CommandLine.arguments.contains("--settings") { openSettings() }
+        // `Spotter --demo-video <id>` opens the floating video window, muted, to check that playback works.
+        if let flag = CommandLine.arguments.firstIndex(of: "--demo-video"), flag + 1 < CommandLine.arguments.count {
+            extras.videoDestination = .spotter
+            videos.onFallback = { message in NSLog("Spotter video: %@", message) }
+            videos.play(id: CommandLine.arguments[flag + 1], start: 60, title: "Demo video",
+                        level: Int(CGWindowLevelForKey(.statusWindow)) + 2, muted: true)
+        }
     }
 
     // MARK: Windows
@@ -165,9 +187,60 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         .environmentObject(session)
         .environmentObject(editors)
         .environmentObject(practice)
+        .environmentObject(extras)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host
+        // Remember where the learner drags the bar.
+        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.visible, !self.placing else { return }
+                WindowPlacement.save(self.panel, key: OverlayController.barPlacementKey)
+            }
+        }
+    }
+
+    /// The mascot reads each step, and what the check said, when reading aloud is on.
+    private func watchForNarration() {
+        session.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] phase in
+            guard let self else { return }
+            if case .step = phase, self.visible, self.extras.readsAloud, self.extras.showsMascot, let text = self.session.spokenStep {
+                self.narrator.speak(text)
+            } else {
+                self.narrator.stop()
+            }
+        }.store(in: &watches)
+        session.$review.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] review in
+            guard let self, self.visible, self.extras.readsAloud, self.extras.showsMascot else { return }
+            switch review {
+            case .needsWork(let message), .passed(let message), .unchecked(let message): self.narrator.speak(message)
+            case .checking: self.narrator.stop()
+            case .none: break
+            }
+        }.store(in: &watches)
+        extras.$readsAloud.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in
+            if !on { self?.narrator.stop() }
+        }.store(in: &watches)
+        extras.$showsMascot.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshMascot() }.store(in: &watches)
+        extras.$mascotSize.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.mascot.resize(keepingCorner: true) }.store(in: &watches)
+    }
+
+    private func refreshMascot() {
+        guard visible else { return }
+        if extras.showsMascot {
+            mascot.show(on: overlayScreen, level: Int(CGWindowLevelForKey(.statusWindow)) + 2)
+        } else {
+            narrator.stop()
+            mascot.hide(immediately: true)
+        }
+    }
+
+    /// Puts the bar, the mascot and the video window back where they start.
+    @objc func resetPositions() {
+        WindowPlacement.forget(key: OverlayController.barPlacementKey)
+        extras.barWidth = nil
+        mascot.resetPosition()
+        if visible { layout() }
     }
 
     private func configure(_ window: NSWindow, level: Int) {
@@ -191,9 +264,17 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         // The bar sits 12pt under the menu bar, centred beneath the notch.
         let menuBar = max(frame.maxY - screen.visibleFrame.maxY, screen.safeAreaInsets.top, 24)
         let barTop = frame.maxY - menuBar - 6
-        let origin = NSPoint(x: frame.midX - panelSize.width / 2,
+        var origin = NSPoint(x: frame.midX - panelSize.width / 2,
                              y: barTop + glowMargin - panelSize.height)
+        // If the learner has dragged the bar somewhere, it goes back there.
+        let barWidth = CGFloat(extras.barWidth ?? SignalBar.defaultWidth)
+        let bar = NSRect(x: (panelSize.width - barWidth) / 2, y: glowMargin, width: barWidth, height: 60)
+        if let saved = WindowPlacement.saved(key: OverlayController.barPlacementKey, size: panelSize, core: bar) {
+            origin = NSPoint(x: saved.x, y: saved.y - panelSize.height)
+        }
+        placing = true
         panel.setFrame(NSRect(origin: origin, size: panelSize), display: true)
+        placing = false
     }
 
     /// Control-Option-N / B / P are taken from other apps only while a step is on screen, so they keep
@@ -235,6 +316,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         edge.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
         session.focusTick += 1
+        mascot.show(on: overlayScreen, level: Int(CGWindowLevelForKey(.statusWindow)) + 2)
         syncStepShortcuts()
         // Coming back mid-session: the screen has probably changed, so look again rather than trust an old arrow.
         if case .step = session.phase, !CommandLine.arguments.contains("--demo-pointer") { session.point() }
@@ -245,9 +327,12 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         }
     }
 
-    func hide() {
+    func hide(completed: Bool = false) {
         guard visible else { return }
         visible = false
+        narrator.stop()
+        // After a finished session the mascot dances for a moment before it goes.
+        mascot.hide(immediately: !completed)
         syncStepShortcuts()
         // Never leave an arrow behind for the next time the overlay appears.
         session.stopPointing()
@@ -313,6 +398,9 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
+        let resetItem = NSMenuItem(title: "Reset Window Positions", action: #selector(resetPositions), keyEquivalent: "")
+        resetItem.target = self
+        menu.addItem(resetItem)
         if updater != nil {
             let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
             updateItem.target = self
@@ -348,6 +436,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         appMenu.addItem(item("About Spotter", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
         appMenu.addItem(.separator())
         appMenu.addItem(item("Settings…", #selector(openSettings), ",", target: self))
+        appMenu.addItem(item("Reset Window Positions", #selector(resetPositions), target: self))
         if updater != nil {
             appMenu.addItem(item("Check for Updates…", #selector(checkForUpdates), target: self))
         }
@@ -401,7 +490,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
             window.backgroundColor = NSColor(Theme.ink)
             window.isReleasedWhenClosed = false
             let content = SettingsView(updater: updater)
-                .environmentObject(session).environmentObject(ai).environmentObject(editors).environmentObject(practice)
+                .environmentObject(session).environmentObject(ai).environmentObject(editors).environmentObject(practice).environmentObject(extras)
             // Settings is taller than a small laptop screen, so it scrolls inside a window that fits.
             let ideal = NSHostingView(rootView: content).fittingSize
             let room = (NSScreen.main?.visibleFrame.height ?? 800) - 60

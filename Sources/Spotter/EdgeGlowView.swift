@@ -46,6 +46,8 @@ struct EdgeGlowView: View {
         .clipShape(shape)
         .allowsHitTesting(false)
         .animation(Theme.calm(0.42), value: session.direction)
+        .animation(Theme.calm(0.5), value: session.celebrating)
+        .animation(Theme.calm(0.42), value: session.mode)
     }
 
     /// Stand-in for CSS `box-shadow: inset 0 0 <spread> <color>`.

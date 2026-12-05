@@ -14,6 +14,8 @@ enum Planner {
         var why: String = ""
         /// False for steps that only explain or ask the learner to read or think: nothing to verify.
         var check: Bool = true
+        /// What to search YouTube for, to find a short explanation of this step. Empty when none fits.
+        var video: String = ""
     }
 
     /// A practice file the AI wrote for a learner who has no code yet.
@@ -56,7 +58,10 @@ enum Planner {
     follow (longer in learn mode, see Modes); leave it empty only when there is nothing to explain. \
     "check" is true only when the step asks the learner to write or change code, so there is something in \
     their file to verify; it is false for steps that only explain, or ask them to read, think or run \
-    something. Put the steps in the order the learner should do them, and make the last step a way to \
+    something. "video" is a short YouTube search query (four to eight words, naming the language and \
+    the one idea this step is about, such as "JavaScript Set add method explained") that would find a \
+    beginner-friendly video on it; leave it empty for steps with nothing worth watching. Put the steps in \
+    the order the learner should do them, and make the last step a way to \
     check that the result works.
 
     Coach, don't solve: name the function, concept or idiom to reach for, but don't write out the \
@@ -91,6 +96,13 @@ enum Planner {
     Then make the first steps orient a newcomer (what this file is, how to run it) before the practice \
     itself. If the learner clearly has their own code for the goal, set starter.needed to false and \
     leave filename and content empty.
+
+    Running the file: the message may include a "Practice subfolder" line. If you write a starter file it \
+    is saved inside that subfolder, and the learner's terminal opens in the folder ABOVE it. So whenever \
+    you say how to run the file, in a step or in a comment in the file, write the command with the \
+    subfolder in front of the file name, for example `node <subfolder>/<file>` or `python3 <subfolder>/<file>`, \
+    using the real names. Without that line, give the command with the file name alone. Give the file a \
+    name with no spaces.
 
     "summary" is one short sentence saying what the learner will be able to do by the end.
 
@@ -137,9 +149,12 @@ enum Planner {
     """
 
     /// The goal, plus the editor and its comment tags on their own lines when known.
-    static func userMessage(goal: String, editor: String?, commentTags: String? = nil, mode: Mode? = nil) -> String {
+    static func userMessage(
+        goal: String, editor: String?, commentTags: String? = nil, mode: Mode? = nil, subfolder: String? = nil
+    ) -> String {
         var extras: [String] = []
         if let mode { extras.append(mode.promptLine) }
+        if let subfolder, !subfolder.isEmpty { extras.append("Practice subfolder: \(subfolder)") }
         if let editor, !editor.isEmpty { extras.append("Editor: \(editor)") }
         if let commentTags, !commentTags.isEmpty { extras.append(commentTags) }
         return extras.isEmpty ? goal : "\(goal)\n\n" + extras.joined(separator: "\n")
@@ -181,8 +196,9 @@ enum Planner {
                         "text": ["type": "string"],
                         "why": ["type": "string"],
                         "check": ["type": "boolean"],
+                        "video": ["type": "string"],
                     ],
-                    "required": ["text", "why", "check"],
+                    "required": ["text", "why", "check", "video"],
                     "additionalProperties": false,
                 ],
             ],
@@ -209,11 +225,12 @@ enum Planner {
 
     static func planRequest(
         provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil,
-        commentTags: String? = nil, mode: Mode? = nil, image: Image? = nil
+        commentTags: String? = nil, mode: Mode? = nil, subfolder: String? = nil, image: Image? = nil
     ) throws -> URLRequest {
         try request(
             provider: provider, model: model, key: key, system: instructions,
-            text: userMessage(goal: goal, editor: editor, commentTags: commentTags, mode: mode), image: image,
+            text: userMessage(goal: goal, editor: editor, commentTags: commentTags, mode: mode, subfolder: subfolder),
+            image: image,
             schemaName: "session_plan", schema: planSchema, claudeMaxTokens: 16000, openAIMaxTokens: 25000)
     }
 
@@ -401,7 +418,7 @@ enum Planner {
 
     private struct RawPlan: Decodable {
         struct RawStarter: Decodable { let needed: Bool; let filename: String; let content: String }
-        struct RawStep: Decodable { let text: String; let why: String?; let check: Bool? }
+        struct RawStep: Decodable { let text: String; let why: String?; let check: Bool?; let video: String? }
         let summary: String?
         let starter: RawStarter?
         let steps: [RawStep]
@@ -431,7 +448,7 @@ enum Planner {
         func clean(_ s: String?, _ limit: Int) -> String { clipped(s, limit) }
         let steps = raw.steps
             // Safety nets only: the prompt asks for far less. A missing "check" means check it.
-            .map { Step(text: clean($0.text, 800), why: clean($0.why, 700), check: $0.check ?? true) }
+            .map { Step(text: clean($0.text, 800), why: clean($0.why, 700), check: $0.check ?? true, video: clean($0.video, 120)) }
             .filter { !$0.text.isEmpty }
             .prefix(max(maxSteps, 1))
         var starter: Starter?
@@ -558,6 +575,70 @@ enum Planner {
         return try verdict(provider: provider, status: status, data: data)
     }
 
+    // MARK: Choosing a video
+
+    /// The video the AI chose and the second it should start at.
+    struct VideoPick: Equatable {
+        let id: String
+        let start: Int
+        let reason: String
+    }
+
+    static let videoInstructions = """
+    You are Spotter, a coding coach. The learner is on one step of a practice session and wants to watch a \
+    short explanation of it. You get their goal, the step, and a few candidate YouTube videos: for each, its \
+    id, title, channel and length, then its chapters as "m:ss # Title" lines and a transcript as "m:ss text" \
+    lines (some videos have no transcript).
+
+    Choose the ONE video that best explains this step to a beginner, and the moment where that explanation \
+    begins. Prefer a video whose transcript actually covers the step over one that only has a promising \
+    title. "start_seconds" is the time, in whole seconds from the start of the video, of the line or \
+    chapter where the relevant explanation starts; use 0 when the whole video is about it or there is no \
+    transcript to go by. "video_id" must be exactly one of the ids given. "reason" is one short sentence \
+    telling the learner what they will see there.
+    """
+
+    static let videoSchema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "video_id": ["type": "string"],
+            "start_seconds": ["type": "integer"],
+            "reason": ["type": "string"],
+        ],
+        "required": ["video_id", "start_seconds", "reason"],
+        "additionalProperties": false,
+    ]
+
+    static func videoRequest(
+        provider: AIProvider, model: String, key: String, goal: String, step: String, candidates: String
+    ) throws -> URLRequest {
+        try request(
+            provider: provider, model: model, key: key, system: videoInstructions,
+            text: "Goal: \(goal)\nStep: \(step)\n\nCandidate videos:\n\(candidates)", image: nil,
+            schemaName: "video_pick", schema: videoSchema, claudeMaxTokens: 8000, openAIMaxTokens: 12000)
+    }
+
+    private struct RawPick: Decodable { let video_id: String; let start_seconds: Double; let reason: String }
+
+    static func videoPick(provider: AIProvider, status: Int, data: Data) throws -> VideoPick {
+        let reply = try reply(provider: provider, status: status, data: data)
+        guard let raw = try? JSONDecoder().decode(RawPick.self, from: Data(reply.text.utf8)) else {
+            throw Failure(message: "\(provider.title) sent a reply Spotter couldn’t read.")
+        }
+        // Clamp before converting: a wild number from the model must not be able to crash the app.
+        let seconds = raw.start_seconds.isFinite ? min(max(raw.start_seconds, 0), 86_400) : 0
+        return VideoPick(id: raw.video_id.trimmingCharacters(in: .whitespaces), start: Int(seconds),
+                         reason: String(raw.reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)))
+    }
+
+    static func pickVideo(
+        provider: AIProvider, model: String, key: String, goal: String, step: String, candidates: String
+    ) async throws -> VideoPick {
+        let (status, data) = try await send(try videoRequest(
+            provider: provider, model: model, key: key, goal: goal, step: step, candidates: candidates))
+        return try videoPick(provider: provider, status: status, data: data)
+    }
+
     /// Turns an error response into one plain sentence. Both providers use `{"error": {"message": …}}`.
     static func failure(provider: AIProvider, status: Int, data: Data) -> Failure {
         let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -642,11 +723,11 @@ enum Planner {
 
     static func plan(
         provider: AIProvider, model: String, key: String, goal: String, editor: String? = nil,
-        commentTags: String? = nil, mode: Mode? = nil, image: Image? = nil
+        commentTags: String? = nil, mode: Mode? = nil, subfolder: String? = nil, image: Image? = nil
     ) async throws -> Plan {
         let (status, data) = try await send(try planRequest(
             provider: provider, model: model, key: key, goal: goal, editor: editor, commentTags: commentTags,
-            mode: mode, image: image))
+            mode: mode, subfolder: subfolder, image: image))
         return try plan(provider: provider, status: status, data: data, maxSteps: mode?.maxSteps ?? maxSteps)
     }
 

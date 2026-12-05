@@ -38,6 +38,15 @@ enum Review: Equatable {
     case unchecked(String)
 }
 
+/// Where the search for a video about the current step stands.
+enum VideoState: Equatable {
+    case idle
+    case searching
+    case failed(String)
+    /// A video was opened; the message says what the learner will see.
+    case playing(String)
+}
+
 /// What the on-screen pointer is doing for the current step.
 enum Pointing: Equatable {
     /// Not in use: no key, screen access off, or sample steps.
@@ -56,7 +65,7 @@ final class Session: ObservableObject {
     /// How much to teach: chosen in the bar before starting, and it sets the glow colour.
     @Published var mode: Mode {
         didSet {
-            Theme.accent = mode.accent
+            Theme.accent = celebrating ? .correct : mode.accent
             UserDefaults.standard.set(mode.rawValue, forKey: "mode")
         }
     }
@@ -66,6 +75,15 @@ final class Session: ObservableObject {
     @Published private(set) var review: Review = .none
     /// What the AI said about the step just passed, shown on the next one.
     @Published private(set) var praise: String?
+    /// True for a moment after a step is checked and found right: everything glows green.
+    @Published private(set) var celebrating = false {
+        didSet { Theme.accent = celebrating ? .correct : mode.accent }
+    }
+    private var celebration: Task<Void, Never>?
+    /// Changes whenever the glow colour does, so views that draw in it can be rebuilt.
+    var accentKey: String { celebrating ? "correct" : mode.rawValue }
+    /// The subfolder name the AI was told its practice file would be saved in, if it was told one.
+    private var plannedSubfolder: String?
     /// Something the learner should know on this step that isn't praise: a check that couldn't run,
     /// or what to do if the editor opened the folder with its extensions switched off.
     @Published private(set) var note: String?
@@ -82,10 +100,18 @@ final class Session: ObservableObject {
     /// Bumped whenever the text field should take focus again.
     @Published var focusTick = 0
 
-    var onDismiss: () -> Void = {}
+    /// Called when the overlay should close; true when the learner finished the last step.
+    var onDismiss: (Bool) -> Void = { _ in }
     private var planning: Task<Void, Never>?
     private var looking: Task<Void, Never>?
     private var checking: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
+    /// The search for a video about the step that is showing.
+    @Published private(set) var video: VideoState = .idle
+    /// Mascot, read-aloud and video preferences.
+    var extras: ExtrasSettings?
+    /// Opens a video at a second: (id, start, title). Set by the window controller.
+    var playVideo: ((String, Int, String) -> Void)?
     /// The folder of the practice file created this session, whose files are sent for checking.
     private var sessionFolder: URL?
 
@@ -111,6 +137,11 @@ final class Session: ObservableObject {
         let savedMode = flagged ?? UserDefaults.standard.string(forKey: "mode").flatMap(Mode.init(rawValue:))
         self.mode = savedMode ?? .practice
         Theme.accent = (savedMode ?? .practice).accent
+        // `--demo-correct` shows the green "that's right" glow without a session (for checking the look).
+        if arguments.contains("--demo-correct") {
+            celebrating = true
+            Theme.accent = .correct
+        }
         self.goal = goal
         self.phase = phase
         // Only still renders pass a pointer in, to show what the arrow looks like.
@@ -140,6 +171,12 @@ final class Session: ObservableObject {
         let editor = editors?.currentName
         let commentTags = CommentStyle.promptLine(editors?.commentTags ?? [])
         let mode = self.mode
+        // Where a practice file would land, so the AI can write run commands that work from the terminal,
+        // which opens in the main practice folder. Not needed when only the session folder is opened.
+        let subfolder: String? = practice?.folder.flatMap { root in
+            PracticeFiles.isBroadFolder(root) ? nil : PracticeFiles.nextFolderName(goal: goal, in: root)
+        }
+        plannedSubfolder = subfolder
         let settings = ai
         let provider = settings?.provider
         // Decided from the saved-key flag alone, so starting never waits on the Keychain.
@@ -172,7 +209,7 @@ final class Session: ObservableObject {
                     do {
                         result = .success(try await Planner.plan(
                             provider: provider, model: model, key: key, goal: goal, editor: editor,
-                            commentTags: commentTags, mode: mode, image: image))
+                            commentTags: commentTags, mode: mode, subfolder: subfolder, image: image))
                     } catch {
                         result = .failure(error)
                     }
@@ -207,6 +244,9 @@ final class Session: ObservableObject {
         }
     }
 
+    /// Editors with a Restricted Mode: until the learner trusts a folder, its extensions stay off there.
+    static let trustingEditors: Set<String> = ["vscode", "cursor", "windsurf"]
+
     var isFailed: Bool {
         if case .failed = phase { return true }
         return false
@@ -221,17 +261,34 @@ final class Session: ObservableObject {
         if practice?.folder == nil, practice?.saveDraft() != true { return }
         guard let root = practice?.folder else { return }
         do {
-            let saved = try PracticeFiles.write(starter, goal: trimmedGoal, in: root)
+            var starter = starter
+            // The AI wrote its run commands for the subfolder it was told about. If that name has been
+            // taken since, put the real one into the file and the steps before the learner sees them.
+            let actual = plannedSubfolder.flatMap { planned -> String? in
+                FileManager.default.fileExists(atPath: root.appendingPathComponent(planned).path)
+                    ? PracticeFiles.nextFolderName(goal: trimmedGoal, in: root) : planned
+            }
+            if let planned = plannedSubfolder, let actual, actual != planned {
+                starter = Planner.Starter(filename: starter.filename,
+                                          content: starter.content.replacingOccurrences(of: planned, with: actual))
+                steps = steps.map {
+                    Planner.Step(text: $0.text.replacingOccurrences(of: planned, with: actual),
+                                 why: $0.why.replacingOccurrences(of: planned, with: actual), check: $0.check)
+                }
+            }
+            let saved = try PracticeFiles.write(starter, goal: trimmedGoal, in: root, preferredFolder: actual)
             starterFile = saved.file
             sessionFolder = saved.folder
             lastSaved = PracticeFiles.readSession(folder: saved.folder).map(\.content)
             // Open the main practice folder rather than the new subfolder, so the editor only has to be told
             // to trust it once. Not when that folder is the Desktop or similar: then open just the session.
-            let workspace = PracticeFiles.isBroadFolder(root) ? saved.folder : root
+            // The terminal must start where the AI's run command expects: the main folder when it was told a
+            // subfolder (`node <subfolder>/<file>`), the session folder itself when it was not (`node <file>`).
+            let workspace = (plannedSubfolder == nil || PracticeFiles.isBroadFolder(root)) ? saved.folder : root
             let opensInEditor = editors?.appURL != nil
             PracticeFiles.open(folder: workspace, file: saved.file, editorApp: editors?.appURL)
             // Give the editor a moment to open the file before looking at the screen.
-            let family = ["vscode", "cursor", "windsurf"].contains(editors?.currentID ?? "")
+            let family = Session.trustingEditors.contains(editors?.currentID ?? "")
             show(step: 0, pointAfter: 3.5, note: opensInEditor && family ? Session.trustNote : nil)
         } catch {
             phase = .failed(Planner.describe(error))
@@ -248,9 +305,80 @@ final class Session: ObservableObject {
 
     /// Restricted Mode is the usual reason an editor shows a practice file without its extensions.
     static let trustNote =
-        "No comment colours? Your editor opened this folder in Restricted Mode, which turns extensions off. Click “Restricted Mode” at its bottom-left and choose Trust. You only do this once."
+        "No comment colours? Your editor opened this folder in Restricted Mode, which switches extensions off. Click “Restricted Mode” at its bottom-left and choose Trust. They appear at once, and you only do this one time."
+
+    /// The current step as the mascot should read it: what was right last time, then the step and its why.
+    var spokenStep: String? {
+        guard case .step(let i) = phase, steps.indices.contains(i) else { return nil }
+        var parts: [String] = []
+        if let praise, !praise.isEmpty { parts.append(praise) }
+        parts.append(steps[i].text)
+        if !steps[i].why.isEmpty { parts.append(steps[i].why) }
+        return parts.joined(separator: " ")
+    }
+
+    /// Whether a "Show me a video" button belongs on the current step.
+    var offersVideo: Bool { active != nil && extras?.findsVideos == true }
+
+    /// Finds a YouTube video about the current step and opens it at the moment that explains it.
+    func findVideo() {
+        guard case .step(let index) = phase, steps.indices.contains(index), let active, video != .searching else { return }
+        guard let helper = VideoHelper.locate() else {
+            video = .failed("Videos need a small free helper first. Get it in Settings, under Videos.")
+            return
+        }
+        let step = steps[index], goal = trimmedGoal
+        let query = step.video.isEmpty ? "\(goal) tutorial for beginners" : step.video
+        watching?.cancel()
+        video = .searching
+        watching = Task { [weak self] in
+            let outcome: VideoState
+            var chosen: (id: String, start: Int, title: String)?
+            do {
+                let results = try await VideoFinder.search(query, count: 10, helper: helper)
+                let shortlist = VideoFinder.shortlist(results, query: query, limit: 3)
+                guard !shortlist.isEmpty else { throw VideoError(message: "No suitable videos turned up for this step.") }
+                // Transcripts are what let the AI find the right moment; two are enough to choose from.
+                var candidates: [VideoCandidate] = []
+                for result in shortlist {
+                    if Task.isCancelled { return }
+                    if let candidate = try? await VideoFinder.details(for: result, helper: helper) { candidates.append(candidate) }
+                    if candidates.filter({ !$0.transcript.isEmpty }).count >= 2 { break }
+                }
+                if candidates.isEmpty {
+                    candidates = shortlist.map { VideoCandidate(result: $0, chapters: [], transcript: "") }
+                }
+                let pick = try await Planner.pickVideo(
+                    provider: active.provider, model: active.model, key: active.key,
+                    goal: goal, step: step.text, candidates: VideoFinder.promptBlock(candidates))
+                // Trust nothing the model returns: it must be one of ours, at a time inside the video.
+                let match = candidates.first { $0.result.id == pick.id } ?? candidates[0]
+                let inside = match.result.duration > 0 ? min(pick.start, max(match.result.duration - 10, 0)) : pick.start
+                let start = match.result.id == pick.id ? max(inside - 4, 0) : 0
+                chosen = (match.result.id, start, match.result.title)
+                outcome = .playing(pick.reason.isEmpty ? match.result.title : pick.reason)
+            } catch {
+                outcome = .failed((error as? VideoError)?.message ?? Planner.describe(error))
+            }
+            guard let self, !Task.isCancelled, self.phase == .step(index) else { return }
+            self.video = outcome
+            if let chosen { self.playVideo?(chosen.id, chosen.start, chosen.title) }
+        }
+    }
+
+    /// Lets the window controller say why a video ended up somewhere else.
+    func noteVideo(_ message: String) {
+        if case .step = phase { video = .playing(message) }
+    }
+
+    private func clearVideo() {
+        watching?.cancel()
+        watching = nil
+        video = .idle
+    }
 
     private func show(step index: Int, pointAfter delay: Double = 0, praise: String? = nil, note: String? = nil) {
+        clearVideo()
         checking?.cancel()
         review = .none
         self.praise = praise
@@ -272,6 +400,7 @@ final class Session: ObservableObject {
 
     func back() {
         guard case .step(let i) = phase, i > 0 else { return }
+        stopCelebrating()
         show(step: i - 1)
     }
 
@@ -295,7 +424,7 @@ final class Session: ObservableObject {
 
     private func advance(from index: Int, praise: String? = nil, note: String? = nil) {
         checking?.cancel()
-        if index + 1 < steps.count { show(step: index + 1, praise: praise, note: note) } else { finish() }
+        if index + 1 < steps.count { show(step: index + 1, praise: praise, note: note) } else { finish(completed: true) }
     }
 
     // MARK: Checking the work
@@ -311,6 +440,7 @@ final class Session: ObservableObject {
         let folder = sessionFolder, sees = canSee, capture = self.capture
         let isLast = index + 1 == steps.count
         checking?.cancel()
+        stopCelebrating()
         review = .checking
         checking = Task { [weak self] in
             let files = folder.map { PracticeFiles.readSession(folder: $0) } ?? []
@@ -348,7 +478,13 @@ final class Session: ObservableObject {
                     ? " Spotter reads the saved file: press Command-S in your editor, then Check again." : ""
                 self.review = .needsWork(verdict.feedback + saveHint)
             case .success(let verdict):
-                if isLast { self.review = .passed(verdict.feedback) } else { self.advance(from: index, praise: verdict.feedback) }
+                if isLast {
+                    self.review = .passed(verdict.feedback)
+                    self.celebrate(hold: true)
+                } else {
+                    self.advance(from: index, praise: verdict.feedback)
+                    self.celebrate(hold: false)
+                }
             }
         }
     }
@@ -403,7 +539,28 @@ final class Session: ObservableObject {
         pointing = .off
     }
 
+    /// Turns the glow green to say "that was right". It stays green on the final step until the learner
+    /// finishes; otherwise it eases back to the mode's colour after a few seconds.
+    private func celebrate(hold: Bool) {
+        celebration?.cancel()
+        celebrating = true
+        guard !hold else { return }
+        celebration = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled else { return }
+            self.celebrating = false
+        }
+    }
+
+    private func stopCelebrating() {
+        celebration?.cancel()
+        celebration = nil
+        if celebrating { celebrating = false }
+    }
+
     private func clearReview() {
+        stopCelebrating()
+        clearVideo()
         checking?.cancel()
         checking = nil
         review = .none
@@ -425,7 +582,8 @@ final class Session: ObservableObject {
         }
     }
 
-    func finish() {
+    /// Ends the session. `completed` is true only when the learner pressed through the final step.
+    func finish(completed: Bool = false) {
         planning?.cancel()
         clearPointer()
         clearReview()
@@ -438,7 +596,7 @@ final class Session: ObservableObject {
         starter = nil
         starterFile = nil
         summary = ""
-        onDismiss()
+        onDismiss(completed)
     }
 
     /// Sample session from the design file. Backticks mark inline code.

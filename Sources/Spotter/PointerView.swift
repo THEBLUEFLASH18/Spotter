@@ -12,7 +12,7 @@ struct PointerView: View {
                     width: target.rect.width * geo.size.width, height: target.rect.height * geo.size.height
                 ).insetBy(dx: -6, dy: -6)
                 PointerMark(box: box, label: target.label, bounds: geo.size)
-                    .id("\(target.rect) \(target.label)")
+                    .id("\(target.rect) \(target.label) \(session.accentKey)")
                     .transition(.opacity)
             }
         }

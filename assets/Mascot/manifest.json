@@ -1,0 +1,1 @@
+{"fps": 12, "canvas": [360, 360], "animations": {"idle": {"frames": 52, "loop": true}, "curl": {"frames": 61, "loop": true}}, "stills": {"hurray": "hurray.png", "rest": "rest.png"}}
