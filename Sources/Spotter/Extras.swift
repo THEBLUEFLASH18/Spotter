@@ -28,6 +28,13 @@ final class ExtrasSettings: ObservableObject {
     @Published var mascotSize: Double { didSet { Self.store.set(mascotSize, forKey: "mascotSize") } }
     /// Whether the mascot reads each step aloud.
     @Published var readsAloud: Bool { didSet { Self.store.set(readsAloud, forKey: "mascotReadsAloud") } }
+    /// Which voice reads aloud: "system" (the Mac's own) or "natural" (the downloaded neural voice).
+    @Published var voiceKind: String { didSet { Self.store.set(voiceKind, forKey: "voiceKind") } }
+    /// The chosen natural voice, by the name the model gives it. Empty means its default.
+    @Published var naturalVoice: String { didSet { Self.store.set(naturalVoice, forKey: "naturalVoice") } }
+    /// How fast it speaks: 1 is normal.
+    @Published var speechSpeed: Double { didSet { Self.store.set(speechSpeed, forKey: "speechSpeed") } }
+    static let speechSpeeds: ClosedRange<Double> = 0.8...1.3
     /// Whether the "Show me a video" button is offered. Off until the learner turns it on.
     @Published var findsVideos: Bool { didSet { Self.store.set(findsVideos, forKey: "videosEnabled") } }
     @Published var videoDestination: VideoDestination {
@@ -48,6 +55,9 @@ final class ExtrasSettings: ObservableObject {
         showsMascot = store.object(forKey: "mascotShown") as? Bool ?? true
         mascotSize = min(max(store.object(forKey: "mascotSize") as? Double ?? 130, Self.mascotSizes.lowerBound), Self.mascotSizes.upperBound)
         readsAloud = store.object(forKey: "mascotReadsAloud") as? Bool ?? true
+        voiceKind = store.string(forKey: "voiceKind") == "natural" ? "natural" : "system"
+        naturalVoice = store.string(forKey: "naturalVoice") ?? ""
+        speechSpeed = min(max(store.object(forKey: "speechSpeed") as? Double ?? 1, Self.speechSpeeds.lowerBound), Self.speechSpeeds.upperBound)
         findsVideos = store.bool(forKey: "videosEnabled")
         videoDestination = store.string(forKey: "videoDestination").flatMap(VideoDestination.init(rawValue:)) ?? .spotter
         barWidth = (store.object(forKey: "barWidth") as? Double).map { min(max($0, Self.barWidths.lowerBound), Self.barWidths.upperBound) }

@@ -24,6 +24,8 @@ if [[ "$LOAD_COMMANDS" != *"@executable_path/../Frameworks"* ]]; then
   echo "The binary has no rpath to Contents/Frameworks, so Sparkle would not load." >&2
   exit 1
 fi
+# Strip local symbols: with the voice library linked in this saves about a quarter of the download.
+strip -x "$APP/Contents/MacOS/$APP_NAME" 2>/dev/null || true
 # ditto keeps the framework's internal symlinks intact.
 ditto "$BUILD/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 
@@ -55,6 +57,16 @@ if [[ ! -f "$SPARKLE_LICENSE" ]]; then
   exit 1
 fi
 cp "$SPARKLE_LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+# The same goes for FluidAudio (the natural voice) and the components it brings with it.
+FLUID=".build/checkouts/FluidAudio"
+if [[ ! -f "$FLUID/LICENSE" ]]; then
+  echo "FluidAudio's LICENSE file is missing at $FLUID/LICENSE; refusing to build without it." >&2
+  exit 1
+fi
+cp "$FLUID/LICENSE" "$APP/Contents/Resources/FluidAudio-LICENSE.txt"
+if [[ -d "$FLUID/ThirdPartyLicenses" ]]; then
+  ditto "$FLUID/ThirdPartyLicenses" "$APP/Contents/Resources/FluidAudio-ThirdPartyLicenses"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

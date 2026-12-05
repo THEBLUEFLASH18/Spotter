@@ -785,3 +785,59 @@ extension RunnablePathTests {
         XCTAssertEqual(safe.folder.deletingLastPathComponent().standardizedFileURL.path, root.standardizedFileURL.path)
     }
 }
+
+final class SpeechTextTests: XCTestCase {
+    func testCodeIsReadAsWords() {
+        XCTAssertEqual(SpeechText.spoken("Create one with `new Set()`."), "Create one with new Set.")
+        XCTAssertEqual(SpeechText.spoken("Log `fruits.size` now."), "Log fruits dot size now.")
+        XCTAssertEqual(SpeechText.spoken("Use `a === b`, not `a == b`."), "Use a triple equals b, not a double equals b.")
+        XCTAssertEqual(SpeechText.spoken("Read `items[0]` first."), "Read items at 0 first.")
+        XCTAssertEqual(SpeechText.spoken("Name it `my_set`."), "Name it my set.")
+        XCTAssertEqual(SpeechText.spoken("✓ Nice work…"), "Nice work.")
+        XCTAssertEqual(SpeechText.spoken("Line one.\nLine two."), "Line one. Line two.")
+        // A sentence's own full stop and decimals are left alone.
+        XCTAssertEqual(SpeechText.spoken("Version 3.5 works. Done."), "Version 3.5 works. Done.")
+    }
+
+    func testPartsAreJoinedAsSentences() {
+        XCTAssertEqual(SpeechText.joined(["Good, that works", "Now add a value.", "It keeps one copy"]),
+                       "Good, that works. Now add a value. It keeps one copy.")
+        XCTAssertEqual(SpeechText.joined(["", "  ", "Only this"]), "Only this.")
+        XCTAssertEqual(SpeechText.joined(["Is it right?"]), "Is it right?")
+    }
+
+    func testSplitsIntoSentences() {
+        let text = "A Set keeps each value only once. Adding the same value twice changes nothing! Why does that matter here?"
+        XCTAssertEqual(SpeechText.sentences(text).count, 3)
+        XCTAssertEqual(SpeechText.sentences(""), [])
+        XCTAssertEqual(SpeechText.sentences("   "), [])
+        // Tiny fragments ride along with a neighbour instead of being spoken alone.
+        XCTAssertEqual(SpeechText.sentences("Yes. Now create an empty Set called fruits in your file."), ["Yes. Now create an empty Set called fruits in your file."])
+        // A decimal point does not end a sentence.
+        XCTAssertEqual(SpeechText.sentences("Python 3.12 has a faster interpreter than before.").count, 1)
+    }
+
+    func testVeryLongSentencesBreakAtAComma() {
+        let long = "When you add a value that the Set already holds, " + String(repeating: "which happens more often than you would think, ", count: 6) + "nothing changes at all."
+        let parts = SpeechText.sentences(long, maxLength: 120)
+        XCTAssertGreaterThan(parts.count, 1)
+        XCTAssertTrue(parts.allSatisfy { $0.count <= 200 }, "\(parts.map(\.count))")
+        // Nothing is lost in the splitting.
+        XCTAssertEqual(parts.joined(separator: " ").replacingOccurrences(of: " ", with: ""), SpeechText.spoken(long).replacingOccurrences(of: " ", with: ""))
+    }
+}
+
+extension SpeechTextTests {
+    func testAbbreviationsAndOperatorsAreSpoken() {
+        XCTAssertEqual(SpeechText.spoken("Use a loop, e.g. a for loop."), "Use a loop, for example, a for loop.")
+        XCTAssertEqual(SpeechText.spoken("Keep one copy, i.e. no repeats."), "Keep one copy, that is, no repeats.")
+        XCTAssertEqual(SpeechText.spoken("Check that `count > 3` and `i < items.length`."),
+                       "Check that count is greater than 3 and i is less than items dot length.")
+        XCTAssertEqual(SpeechText.spoken("Write `x = a * b`."), "Write x = a times b.")
+        XCTAssertEqual(SpeechText.spoken("Tabs vs spaces."), "Tabs versus spaces.")
+        // An abbreviation in the middle does not end the sentence.
+        XCTAssertEqual(SpeechText.sentences("Use a collection, e.g. a Set, when you only need each value once.").count, 1)
+        // Single-letter member access is still read as "dot".
+        XCTAssertEqual(SpeechText.spoken("Read `s.size`."), "Read s dot size.")
+    }
+}

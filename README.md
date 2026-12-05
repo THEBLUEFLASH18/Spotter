@@ -47,7 +47,8 @@ When you press Next on a step that asks for code, the AI reads your saved practi
 
 Spotter's cloud mascot lives in its own small see-through window, in the bottom-right corner to begin with. It rests while it waits, works out while Spotter thinks or checks your work, celebrates when a step is right, and dances for a moment when you finish a session.
 
-- It reads each step, and what the check said, aloud in your Mac's own voice. Click the mascot to stop it, or to hear the step again.
+- It reads each step, and what the check said, aloud. Click the mascot to stop it, or to hear the step again.
+- **Natural voice:** in Settings under **Mascot**, choose **Download natural voice** for a smooth, human-sounding voice (about 175 MB, one download, free). It is computer-generated and runs entirely on your Mac. It needs an Apple silicon Mac with macOS 15 or later; other Macs use the Mac's own voice.
 - Turn the mascot or its voice off, or change its size, in Settings under **Mascot**.
 
 ## Videos
@@ -83,7 +84,7 @@ Spotter checks GitHub for a newer release once a day and offers to install it. Y
 
 ## Build from source
 
-Needs Xcode 15 or later.
+Needs Xcode 16 or later.
 
 ```bash
 ./scripts/bundle.sh && open dist/Spotter.app

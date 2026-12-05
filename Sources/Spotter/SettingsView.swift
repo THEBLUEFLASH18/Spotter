@@ -575,11 +575,8 @@ private struct MascotSection: View {
                 Text("The mascot’s artwork is missing from this build.")
                     .font(Theme.ui(12))
                     .foregroundStyle(Theme.amber)
-            } else if extras.readsAloud {
-                Text("It uses your Mac’s own voice. Better-sounding voices can be added in System Settings › Accessibility › Spoken Content. Click the mascot to stop it, or to hear the step again.")
-                    .font(Theme.ui(12))
-                    .foregroundStyle(Theme.slate2)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else if extras.readsAloud && extras.showsMascot {
+                VoiceRows()
             }
         }
     }
@@ -719,5 +716,116 @@ private struct VideoSection: View {
             }
             progress = nil
         }
+    }
+}
+
+/// Which voice reads aloud: the Mac's own, or the natural voice that is downloaded once.
+private struct VoiceRows: View {
+    @EnvironmentObject var extras: ExtrasSettings
+    @EnvironmentObject var narrator: Narrator
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text("Voice")
+                    .font(Theme.ui(13, .medium))
+                    .foregroundStyle(Theme.paper)
+                Picker("Voice", selection: $extras.voiceKind) {
+                    Text("My Mac’s voice").tag("system")
+                    Text(narrator.natural == .ready ? "Natural voice" : "Natural voice (not ready)").tag("natural")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                if extras.voiceKind == "natural", narrator.natural == .ready, narrator.naturalVoices.count > 1 {
+                    Picker("Natural voice", selection: $extras.naturalVoice) {
+                        Text(Self.pretty(Narrator.defaultNaturalVoice)).tag("")
+                        ForEach(narrator.naturalVoices.filter { $0 != Narrator.defaultNaturalVoice }, id: \.self) { name in
+                            Text(Self.pretty(name)).tag(name)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                }
+                Spacer(minLength: 0)
+                SettingsButton("Hear it") {
+                    narrator.speak("This is how I sound. A Set keeps each value only once, so adding the same thing twice changes nothing.")
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text("Speed")
+                    .font(Theme.ui(13, .medium))
+                    .foregroundStyle(Theme.paper)
+                Slider(value: $extras.speechSpeed, in: ExtrasSettings.speechSpeeds)
+                    .controlSize(.small)
+                    .tint(Theme.mint)
+                    .frame(width: 220)
+                Spacer(minLength: 0)
+            }
+
+            naturalRow
+
+            Text(extras.voiceKind == "natural" && narrator.natural == .ready
+                ? "The natural voice is computer-generated and runs entirely on your Mac; nothing you hear is sent anywhere. Click the mascot to stop it, or to hear the step again."
+                : "Using \(narrator.systemVoiceName)."
+                    + (narrator.systemVoiceIsBasic ? " This is your Mac’s basic voice. The natural voice below sounds far smoother; or add a Premium voice in System Settings › Accessibility › Spoken Content › System Voice › Manage Voices." : "")
+                    + " Click the mascot to stop it, or to hear the step again.")
+                .font(Theme.ui(12))
+                .foregroundStyle(Theme.slate2)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// "en_us_Zoey" reads better as "Zoey (US)".
+    static func pretty(_ name: String) -> String {
+        let parts = name.split(separator: "_").map(String.init)
+        guard parts.count >= 3, parts[0].count == 2, parts[1].count == 2 else { return name.capitalized }
+        return "\(parts[2...].joined(separator: " ").capitalized) (\(parts[1].uppercased()))"
+    }
+
+    @ViewBuilder
+    private var naturalRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            switch narrator.natural {
+            case .unavailable(let reason):
+                dot(Theme.slate2)
+                Text(reason).foregroundStyle(Theme.slate2)
+            case .notDownloaded:
+                dot(Theme.amber)
+                Text("Natural voice: a smooth, human-sounding voice that runs on your Mac. One download, \(Narrator.naturalVoiceSize), free.")
+                    .foregroundStyle(Theme.slate)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                SettingsButton("Download natural voice") { narrator.downloadNaturalVoice() }
+            case .downloading(let fraction):
+                dot(Theme.cyan)
+                Text("Downloading the natural voice…").foregroundStyle(Theme.slate)
+                ProgressView(value: fraction).frame(width: 140).controlSize(.small).tint(Theme.mint)
+            case .preparing:
+                dot(Theme.cyan)
+                Text("Getting the natural voice ready. The first time can take a minute or two; your Mac’s voice is used meanwhile.")
+                    .foregroundStyle(Theme.slate)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .ready:
+                dot(Theme.mint)
+                Text("Natural voice ready.").foregroundStyle(Theme.slate)
+                Spacer(minLength: 8)
+                SettingsButton("Delete") { narrator.deleteNaturalVoice() }
+            case .failed(let message):
+                dot(Theme.rose)
+                Text(message).foregroundStyle(Theme.rose).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                SettingsButton("Try again") { narrator.downloadNaturalVoice() }
+                SettingsButton("Delete") { narrator.deleteNaturalVoice() }
+            }
+        }
+        .font(Theme.ui(12))
+    }
+
+    private func dot(_ colour: Color) -> some View {
+        Circle().fill(colour).frame(width: 6, height: 6)
     }
 }

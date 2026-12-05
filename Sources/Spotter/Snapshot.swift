@@ -35,7 +35,7 @@ enum Snapshot {
         let renderer = ImageRenderer(content: AnyView(sheet))
         renderer.scale = 0.75
         if CommandLine.arguments.contains("--settings") {
-            renderer.content = AnyView(SettingsView(updater: nil).environmentObject(Session(direction: .signal)).environmentObject(AISettings()).environmentObject(EditorSettings(observe: false)).environmentObject(PracticeSettings()).environmentObject(ExtrasSettings()))
+            renderer.content = AnyView(SettingsView(updater: nil).environmentObject(Session(direction: .signal)).environmentObject(AISettings()).environmentObject(EditorSettings(observe: false)).environmentObject(PracticeSettings()).environmentObject(ExtrasSettings()).environmentObject(Narrator()))
             renderer.scale = 1
         }
         guard let image = renderer.nsImage,

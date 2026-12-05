@@ -121,6 +121,8 @@ final class OverlayController: NSObject, NSApplicationDelegate {
             self.videos.play(id: id, start: start, title: title, level: Int(CGWindowLevelForKey(.statusWindow)) + 2)
         }
         videos.onFallback = { [weak self] message in self?.session.noteVideo(message) }
+        narrator.extras = extras
+        narrator.prepareIfDownloaded()
         watchForNarration()
 
         // Control-Option-S toggles the overlay from anywhere. (Control-Option-Space is taken
@@ -214,8 +216,8 @@ final class OverlayController: NSObject, NSApplicationDelegate {
             guard let self, self.visible, self.extras.readsAloud, self.extras.showsMascot else { return }
             switch review {
             case .needsWork(let message), .passed(let message), .unchecked(let message): self.narrator.speak(message)
-            case .checking: self.narrator.stop()
-            case .none: break
+            // Starting a check doesn't cut the mascot off mid-sentence; only new text replaces old.
+            case .checking, .none: break
             }
         }.store(in: &watches)
         extras.$readsAloud.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in
@@ -490,7 +492,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
             window.backgroundColor = NSColor(Theme.ink)
             window.isReleasedWhenClosed = false
             let content = SettingsView(updater: updater)
-                .environmentObject(session).environmentObject(ai).environmentObject(editors).environmentObject(practice).environmentObject(extras)
+                .environmentObject(session).environmentObject(ai).environmentObject(editors).environmentObject(practice).environmentObject(extras).environmentObject(narrator)
             // Settings is taller than a small laptop screen, so it scrolls inside a window that fits.
             let ideal = NSHostingView(rootView: content).fittingSize
             let room = (NSScreen.main?.visibleFrame.height ?? 800) - 60

@@ -32,6 +32,20 @@ Spotter builds on the work of others. This file credits each project and says ho
 
 - The cloud mascot and its animations are original artwork belonging to Spotter's author. They are not open-source material and are not covered by any of the licences above.
 
+## FluidAudio
+
+- What: the library that runs the optional "Natural voice" on your Mac.
+- Source: https://github.com/FluidInference/FluidAudio
+- Licence: Apache License 2.0. Its full text ships inside the app at `Contents/Resources/FluidAudio-LICENSE.txt`, and the licences of the components it includes (among them the NeMo text-processing library) are in `Contents/Resources/FluidAudio-ThirdPartyLicenses/`.
+- How it is used: linked into the app, unmodified. Only its speech-synthesis part is used.
+
+## Phonon voice model
+
+- What: the neural voice behind "Natural voice": Gradium's Phonon 31m, converted for Apple devices by FluidInference.
+- Source: https://huggingface.co/FluidInference/pocket-tts-coreml (folder `phonon/phonon-31m-en`)
+- Licence: Apache License 2.0, per the model's publishers.
+- How it is used: Spotter does not include the model. If you choose "Download natural voice" in Settings, your Mac downloads it from Hugging Face into `~/Library/Application Support/Spotter/Voices`. It runs entirely on your Mac. The voice you hear is computer-generated.
+
 ## Voice
 
-- When the mascot reads steps aloud it uses the speech voices built into macOS. No third-party speech software is included.
+- Without the natural voice, the mascot uses the speech voices built into macOS.

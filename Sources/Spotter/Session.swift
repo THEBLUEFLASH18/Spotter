@@ -314,7 +314,7 @@ final class Session: ObservableObject {
         if let praise, !praise.isEmpty { parts.append(praise) }
         parts.append(steps[i].text)
         if !steps[i].why.isEmpty { parts.append(steps[i].why) }
-        return parts.joined(separator: " ")
+        return SpeechText.joined(parts)
     }
 
     /// Whether a "Show me a video" button belongs on the current step.
