@@ -82,6 +82,7 @@ struct SignalBar: View {
     private var idle: some View {
         VStack(spacing: 0) {
             prompt
+            if let saved = session.resumable { ResumeRow(saved: saved) }
             ModePicker()
                 .padding(.horizontal, 12)
                 .padding(.bottom, 9)
@@ -256,6 +257,7 @@ struct QuietBar: View {
     private var idle: some View {
         VStack(spacing: 0) {
             prompt
+            if let saved = session.resumable { ResumeRow(saved: saved) }
             ModePicker()
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
@@ -653,5 +655,57 @@ struct ResizeGrip: View {
             .onTapGesture(count: 2) { extras.barWidth = nil }
             .help("Drag to resize the bar. Double-click to go back to its usual width.")
             .accessibilityLabel("Resize the bar")
+    }
+}
+
+/// Shown at the prompt when a session was left unfinished: carry on with it, or start fresh.
+struct ResumeRow: View {
+    @EnvironmentObject var session: Session
+    let saved: SavedSession
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Pick up where you left off")
+                    .font(Theme.ui(12, .semibold))
+                    .foregroundStyle(Theme.paper)
+                HStack(spacing: 0) {
+                    // A long goal is cut at its end; the step count and age always stay readable.
+                    Text(saved.goal).lineLimit(1).truncationMode(.tail)
+                    Text("  ·  step \(saved.index + 1) of \(saved.steps.count)  ·  \(SessionStore.age(of: saved))")
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .font(Theme.ui(11))
+                .foregroundStyle(Theme.slate)
+            }
+            .allowsHitTesting(false)
+            Spacer(minLength: 8)
+            Button("Start fresh") { session.discardSaved() }
+                .buttonStyle(.plain)
+                .font(Theme.ui(11, .medium))
+                .foregroundStyle(Theme.slate)
+                .help("Forget the unfinished session")
+            Button { session.resume() } label: {
+                HStack(spacing: 5) {
+                    Text("Resume")
+                    if session.trimmedGoal.isEmpty { Text("↵").font(Theme.mono(11, .semibold)) }
+                }
+                .font(Theme.ui(12, .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+                .background(Theme.glow, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .background(Theme.ink3.opacity(0.7), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .contain)
     }
 }

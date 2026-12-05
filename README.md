@@ -29,6 +29,12 @@ In **Settings…**, choose Claude or ChatGPT, pick a model, and paste your own A
 - Usage is billed to your own Anthropic or OpenAI account.
 - The first time a newly signed build reads the key, macOS asks once (choose **Always Allow**).
 
+## Picking up where you left off
+
+Spotter saves your session as you go. If you quit, the app crashes, or you leave a session part-way with Escape, the next time the bar is at its prompt it offers **Pick up where you left off**, with the goal and the step you were on. **Resume** (or Return on an empty field) puts you back on that step; **Start fresh** forgets it. A session you finished is not offered again, and neither is one older than 30 days.
+
+The saved session holds your goal and the steps, in `~/Library/Application Support/Spotter/session.json`. It never contains your API key.
+
 ## Learning modes
 
 Under the goal field, choose how much Spotter should teach. Each mode has its own colour.

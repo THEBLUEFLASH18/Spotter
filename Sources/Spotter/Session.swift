@@ -84,6 +84,18 @@ final class Session: ObservableObject {
     var accentKey: String { celebrating ? "correct" : mode.rawValue }
     /// The subfolder name the AI was told its practice file would be saved in, if it was told one.
     private var plannedSubfolder: String?
+    /// An unfinished session from earlier that the learner can pick up again. Shown at the prompt.
+    @Published private(set) var resumable: SavedSession?
+    /// Where the session is saved; nil for the throwaway sessions used in still renders and tests.
+    private let storeURL: URL?
+    /// Which AI and model planned the current session, kept so a saved session records them
+    /// even before the API key has been read again.
+    private var sessionAI: (provider: AIProvider, model: String?)?
+    /// After resuming, the API key is being read back from the Keychain (macOS may be asking the learner).
+    private var restoringKey = false
+    private var keyRestore: Task<Void, Never>?
+    /// The step whose check is waiting for that key.
+    private var checkAwaitingKey: Int?
     /// Something the learner should know on this step that isn't praise: a check that couldn't run,
     /// or what to do if the editor opened the folder with its extensions switched off.
     @Published private(set) var note: String?
@@ -128,7 +140,10 @@ final class Session: ObservableObject {
     /// The provider, model and key in use for this session's follow-up requests.
     private var active: (provider: AIProvider, model: String, key: String)?
 
-    init(direction: Direction? = nil, goal: String = "", phase: Phase = .idle, pointer: Planner.Target? = nil) {
+    init(direction: Direction? = nil, goal: String = "", phase: Phase = .idle, pointer: Planner.Target? = nil,
+         storeURL: URL? = nil) {
+        self.storeURL = storeURL
+        self.resumable = storeURL.flatMap { SessionStore.load(from: $0) }
         let saved = UserDefaults.standard.string(forKey: "direction").flatMap(Direction.init(rawValue:))
         self.direction = direction ?? saved ?? .signal
         // `--mode learn` on the command line overrides the saved mode (for demos and still renders).
@@ -162,6 +177,8 @@ final class Session: ObservableObject {
     private var canSee: Bool { ai?.seesScreen == true && capture != nil }
 
     func start() {
+        // Return on an empty field picks up the saved session, when there is one.
+        if trimmedGoal.isEmpty, phase == .idle, resumable != nil { return resume() }
         guard !trimmedGoal.isEmpty else { return }
         switch phase {
         case .idle, .failed: break
@@ -192,6 +209,11 @@ final class Session: ObservableObject {
         starterFile = nil
         summary = ""
         phase = .thinking
+        keyRestore?.cancel()
+        restoringKey = false
+        checkAwaitingKey = nil
+        // The old session stays on disk until a new plan actually arrives.
+        resumable = nil
 
         planning?.cancel()
         planning = Task { [weak self] in
@@ -230,18 +252,110 @@ final class Session: ObservableObject {
             switch result {
             case .success(let plan):
                 if let credentials { self.active = (credentials.0, credentials.1, credentials.2) }
+                self.sessionAI = credentials.map { ($0.0, $0.1) }
                 self.steps = plan.steps
                 self.summary = plan.summary
                 self.starter = plan.starter
                 if plan.starter != nil {
                     self.phase = .starter
+                    self.persist()
                 } else {
                     self.show(step: 0)
                 }
             case .failure(let error):
                 self.phase = .failed(Planner.describe(error))
+                self.reloadResumable()
             }
         }
+    }
+
+    // MARK: Picking up where you left off
+
+    /// Saves the session as it stands. Called after every change that matters.
+    private func persist() {
+        guard let storeURL, !steps.isEmpty else { return }
+        var index = 0
+        if case .step(let i) = phase { index = i }
+        let saved = SavedSession(
+            goal: trimmedGoal, mode: mode.rawValue,
+            steps: steps.map { SavedSession.Step(text: $0.text, why: $0.why, check: $0.check, video: $0.video) },
+            index: index, summary: summary,
+            starter: phase == .starter ? starter.map { SavedSession.Starter(filename: $0.filename, content: $0.content) } : nil,
+            sessionFolder: sessionFolder?.path, starterFile: starterFile?.path, plannedSubfolder: plannedSubfolder,
+            provider: sessionAI?.provider.rawValue, model: sessionAI?.model, savedAt: Date())
+        SessionStore.save(saved, to: storeURL)
+    }
+
+    private func reloadResumable() {
+        resumable = storeURL.flatMap { SessionStore.load(from: $0) }
+    }
+
+    /// Brings back the saved session at the step it was on.
+    func resume() {
+        guard phase == .idle, let saved = resumable else { return }
+        planning?.cancel()
+        clearPointer()
+        clearReview()
+        resumable = nil
+        if let savedMode = Mode(rawValue: saved.mode) { mode = savedMode }
+        goal = saved.goal
+        steps = saved.steps.map { Planner.Step(text: $0.text, why: $0.why, check: $0.check, video: $0.video) }
+        summary = saved.summary
+        plannedSubfolder = saved.plannedSubfolder
+        // The practice file may have been moved or deleted since; only keep what is still there.
+        let manager = FileManager.default
+        sessionFolder = saved.sessionFolder.flatMap { manager.fileExists(atPath: $0) ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+        starterFile = saved.starterFile.flatMap { manager.fileExists(atPath: $0) ? URL(fileURLWithPath: $0) : nil }
+        lastSaved = sessionFolder.map { PracticeFiles.readSession(folder: $0).map(\.content) } ?? []
+
+        let provider = saved.provider.flatMap(AIProvider.init(rawValue:))
+        planner = provider?.title
+        sessionAI = provider.map { ($0, saved.model) }
+        active = nil
+        if let pending = saved.starter {
+            starter = Planner.Starter(filename: pending.filename, content: pending.content)
+            phase = .starter
+        } else {
+            starter = nil
+            show(step: saved.index, note: "Welcome back. You were on this step.")
+        }
+
+        // Checking, pointing and videos need the API key again; fetch it without holding the steps up.
+        guard let provider, let settings = ai, settings.hasKey[provider] == true else {
+            if provider != nil, case .step = phase {
+                note = "Welcome back. No API key is saved now, so Spotter can’t check your work or point this session."
+            }
+            return
+        }
+        let model = saved.model.flatMap { id in provider.models.contains { $0.id == id } ? id : nil } ?? settings.model(for: provider)
+        let resumedSteps = steps
+        restoringKey = true
+        keyRestore?.cancel()
+        keyRestore = Task { [weak self] in
+            let result = await settings.loadKey(for: provider)
+            // Still the same session? The learner may have finished or started another meanwhile.
+            guard let self, !Task.isCancelled, self.steps == resumedSteps, self.phase != .idle else { return }
+            self.restoringKey = false
+            let waiting = self.checkAwaitingKey
+            self.checkAwaitingKey = nil
+            if case .value(let key) = result {
+                self.active = (provider, model, key)
+            } else if case .step = self.phase {
+                self.note = "Spotter couldn’t read your \(provider.company) API key, so it can’t check your work, point or find videos this session. Allow access when macOS asks, then resume again."
+            }
+            // A Next pressed while the key was still coming gets its check now, or moves on if there is none to do.
+            if let waiting, self.phase == .step(waiting), self.review == .checking {
+                if self.canCheck { self.check(step: waiting) } else { self.advance(from: waiting) }
+            } else if self.active != nil, case .step = self.phase {
+                self.point()
+            }
+        }
+    }
+
+    /// Throws the saved session away ("Start fresh").
+    func discardSaved() {
+        if let storeURL { SessionStore.clear(at: storeURL) }
+        resumable = nil
     }
 
     /// Editors with a Restricted Mode: until the learner trusts a folder, its extensions stay off there.
@@ -384,6 +498,7 @@ final class Session: ObservableObject {
         self.praise = praise
         self.note = note
         phase = .step(index)
+        persist()
         point(after: delay)
     }
 
@@ -392,6 +507,11 @@ final class Session: ObservableObject {
     func next() {
         guard case .step(let i) = phase else { return }
         switch review {
+        // Just resumed and the key is still being read: hold this step's check until it arrives, rather
+        // than letting Next slip past unchecked. Pressing Next again moves on regardless, as always.
+        case .none where restoringKey && steps.indices.contains(i) && steps[i].check:
+            review = .checking
+            checkAwaitingKey = i
         // Only steps that ask for code are worth a check; explanations go straight on.
         case .none where canCheck && steps.indices.contains(i) && steps[i].check: check(step: i)
         default: advance(from: i)
@@ -441,6 +561,8 @@ final class Session: ObservableObject {
         let isLast = index + 1 == steps.count
         checking?.cancel()
         stopCelebrating()
+        // Checking again means the session is live, even if a pass on the last step had retired it.
+        persist()
         review = .checking
         checking = Task { [weak self] in
             let files = folder.map { PracticeFiles.readSession(folder: $0) } ?? []
@@ -481,6 +603,8 @@ final class Session: ObservableObject {
                 if isLast {
                     self.review = .passed(verdict.feedback)
                     self.celebrate(hold: true)
+                    // Every step is done. Leaving now, by any route, must not offer this session again.
+                    if let storeURL = self.storeURL { SessionStore.clear(at: storeURL) }
                 } else {
                     self.advance(from: index, praise: verdict.feedback)
                     self.celebrate(hold: false)
@@ -576,6 +700,7 @@ final class Session: ObservableObject {
         if phase == .thinking || isFailed {
             planning?.cancel()
             phase = .idle
+            reloadResumable()
             focusTick += 1
         } else {
             finish()
@@ -596,6 +721,12 @@ final class Session: ObservableObject {
         starter = nil
         starterFile = nil
         summary = ""
+        keyRestore?.cancel()
+        restoringKey = false
+        checkAwaitingKey = nil
+        // A session that was finished is done with. One that was left part-way stays saved, to pick up later.
+        if completed, let storeURL { SessionStore.clear(at: storeURL) }
+        reloadResumable()
         onDismiss(completed)
     }
 

@@ -841,3 +841,128 @@ extension SpeechTextTests {
         XCTAssertEqual(SpeechText.spoken("Read `s.size`."), "Read s dot size.")
     }
 }
+
+@MainActor
+final class ResumeTests: XCTestCase {
+    private var url: URL!
+
+    override func setUp() async throws {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-session-\(UUID().uuidString)/session.json")
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    private func sample(index: Int = 2, savedAt: Date = Date(), starter: SavedSession.Starter? = nil) -> SavedSession {
+        SavedSession(
+            goal: "Learn about Sets", mode: "learn",
+            steps: (1...5).map { SavedSession.Step(text: "Step \($0)", why: "Why \($0)", check: $0 > 2, video: "") },
+            index: index, summary: "Use a Set.", starter: starter, sessionFolder: nil, starterFile: nil,
+            plannedSubfolder: "2026-12-04-sets", provider: nil, model: nil, savedAt: savedAt)
+    }
+
+    func testSaveLoadRoundTrip() throws {
+        let saved = sample()
+        SessionStore.save(saved, to: url)
+        let loaded = try XCTUnwrap(SessionStore.load(from: url))
+        XCTAssertEqual(loaded.goal, saved.goal)
+        XCTAssertEqual(loaded.steps, saved.steps)
+        XCTAssertEqual(loaded.index, 2)
+        XCTAssertEqual(loaded.mode, "learn")
+        SessionStore.clear(at: url)
+        XCTAssertNil(SessionStore.load(from: url))
+    }
+
+    func testUnusableFilesAreIgnored() throws {
+        XCTAssertNil(SessionStore.load(from: url), "no file")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: url)
+        XCTAssertNil(SessionStore.load(from: url), "garbage")
+        SessionStore.save(sample(savedAt: Date().addingTimeInterval(-40 * 24 * 3600)), to: url)
+        XCTAssertNil(SessionStore.load(from: url), "too old")
+        // An index beyond the steps is pulled back into range rather than crashing later.
+        SessionStore.save(sample(index: 99), to: url)
+        XCTAssertEqual(SessionStore.load(from: url)?.index, 4)
+        // A session with no steps is never written.
+        var empty = sample(); empty.steps = []
+        SessionStore.clear(at: url)
+        SessionStore.save(empty, to: url)
+        XCTAssertNil(SessionStore.load(from: url))
+    }
+
+    func testAgeWording() {
+        let now = Date()
+        XCTAssertEqual(SessionStore.age(of: sample(savedAt: now.addingTimeInterval(-20)), now: now), "just now")
+        XCTAssertEqual(SessionStore.age(of: sample(savedAt: now.addingTimeInterval(-25 * 60)), now: now), "25 minutes ago")
+        XCTAssertEqual(SessionStore.age(of: sample(savedAt: now.addingTimeInterval(-5 * 3600)), now: now), "5 hours ago")
+        XCTAssertEqual(SessionStore.age(of: sample(savedAt: now.addingTimeInterval(-30 * 3600)), now: now), "yesterday")
+        XCTAssertEqual(SessionStore.age(of: sample(savedAt: now.addingTimeInterval(-4 * 86_400)), now: now), "4 days ago")
+    }
+
+    func testASessionOffersAndResumesWhatWasSaved() throws {
+        SessionStore.save(sample(), to: url)
+        let session = Session(storeURL: url)
+        XCTAssertEqual(session.resumable?.goal, "Learn about Sets")
+        XCTAssertEqual(session.phase, .idle)
+
+        session.resume()
+        XCTAssertEqual(session.phase, .step(2))
+        XCTAssertEqual(session.steps.count, 5)
+        XCTAssertEqual(session.steps[2].text, "Step 3")
+        XCTAssertEqual(session.goal, "Learn about Sets")
+        XCTAssertEqual(session.mode, .learn)
+        XCTAssertNil(session.resumable, "the offer goes away once taken")
+
+        // Moving on is saved straight away, so a crash now would come back on step 4.
+        session.next() // step 3 asks for a check, but with no AI in this test it simply moves on
+        XCTAssertEqual(session.phase, .step(3))
+        XCTAssertEqual(SessionStore.load(from: url)?.index, 3)
+    }
+
+    func testLeavingPartWayKeepsItAndFinishingClearsIt() throws {
+        SessionStore.save(sample(index: 3), to: url)
+        let session = Session(storeURL: url)
+        session.resume()
+        session.escape() // leave on step 4 of 5
+        XCTAssertEqual(session.phase, .idle)
+        XCTAssertEqual(session.resumable?.index, 3, "an unfinished session is offered again")
+
+        session.resume()
+        session.next() // to the last step
+        session.next() // finish
+        XCTAssertEqual(session.phase, .idle)
+        XCTAssertNil(session.resumable)
+        XCTAssertNil(SessionStore.load(from: url), "a finished session is not offered again")
+    }
+
+    func testStartFreshForgetsIt() {
+        SessionStore.save(sample(), to: url)
+        let session = Session(storeURL: url)
+        session.discardSaved()
+        XCTAssertNil(session.resumable)
+        XCTAssertNil(SessionStore.load(from: url))
+    }
+
+    func testAPendingPracticeFileOfferComesBack() throws {
+        SessionStore.save(sample(index: 0, starter: SavedSession.Starter(filename: "sets.js", content: "// TODO\n")), to: url)
+        let session = Session(storeURL: url)
+        session.resume()
+        XCTAssertEqual(session.phase, .starter)
+        XCTAssertEqual(session.starter?.filename, "sets.js")
+    }
+
+    func testReturnOnAnEmptyFieldResumes() {
+        SessionStore.save(sample(), to: url)
+        let session = Session(storeURL: url)
+        session.start()
+        XCTAssertEqual(session.phase, .step(2))
+    }
+
+    func testThrowawaySessionsNeverTouchTheDisk() {
+        let session = Session()
+        XCTAssertNil(session.resumable)
+        session.discardSaved() // must not delete the real saved session
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+}

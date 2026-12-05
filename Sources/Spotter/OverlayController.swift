@@ -59,9 +59,12 @@ final class HotKeys {
 @MainActor
 final class OverlayController: NSObject, NSApplicationDelegate {
     /// `Spotter --demo-pointer` shows the arrow at a fixed spot, to check how it looks without an AI call.
-    let session = Session(pointer: CommandLine.arguments.contains("--demo-pointer")
-        ? Planner.Target(rect: CGRect(x: 0.012, y: 0.2, width: 0.03, height: 0.05), label: "Run and Debug")
-        : nil)
+    let session = Session(
+        pointer: CommandLine.arguments.contains("--demo-pointer")
+            ? Planner.Target(rect: CGRect(x: 0.012, y: 0.2, width: 0.03, height: 0.05), label: "Run and Debug")
+            : nil,
+        // The real session is saved as it goes, so it can be picked up after a quit or a crash.
+        storeURL: SessionStore.defaultURL)
     private var edge: NSWindow!
     private var panel: KeyPanel!
     private var statusItem: NSStatusItem!
