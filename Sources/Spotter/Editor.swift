@@ -37,6 +37,21 @@ struct Editor: Identifiable, Hashable {
                autoDetect: false),
     ]
 
+    /// Whether an app is any editor or terminal Spotter knows, hand-picked ones included.
+    static func isKnown(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return all.contains { $0.matches(bundleID) }
+    }
+
+    /// Whether the screen-edge glow and the highlights belong on screen right now. With the setting on they
+    /// show only while the learner is in Spotter (its bar or one of its windows) or in an editor, so they
+    /// never sit on top of a browser or anything else.
+    /// When Spotter doesn't know the learner's editor (none noticed yet, or "Other" chosen) they stay on
+    /// everywhere, since hiding them would hide them over the very app the learner codes in.
+    static func overlayBelongs(onlyOverEditor: Bool, editorKnown: Bool, frontBundleID: String?, spotterIsFront: Bool, barHasFocus: Bool) -> Bool {
+        !onlyOverEditor || !editorKnown || spotterIsFront || barHasFocus || isKnown(frontBundleID)
+    }
+
     static func detectable(_ bundleID: String?) -> Editor? {
         guard let bundleID else { return nil }
         return all.first { $0.autoDetect && $0.matches(bundleID) }

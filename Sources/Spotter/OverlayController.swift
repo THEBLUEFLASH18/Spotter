@@ -140,6 +140,18 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // The glow and highlights follow the app in front: see syncEdge.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(frontChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(frontChanged), name: name, object: nil)
+        }
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(frontChanged), name: name, object: panel)
+        }
+        watches.append(extras.$glowOnlyOverEditor.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.syncEdge() })
+        watches.append(editors.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.syncEdge() })
+        session.mayLook = { [weak self] in self?.edgeBelongs ?? true }
         session.capture = { [weak self] limits in
             // The one gate every screenshot passes through: nothing is captured unless the setting is on now.
             guard let self, self.ai.seesScreen else {
@@ -291,7 +303,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         if showingStep {
             hotKeys.add(id: 2, keyCode: kVK_ANSI_N, modifiers: modifiers) { [weak self] in self?.session.next() }
             hotKeys.add(id: 3, keyCode: kVK_ANSI_B, modifiers: modifiers) { [weak self] in self?.session.back() }
-            hotKeys.add(id: 4, keyCode: kVK_ANSI_P, modifiers: modifiers) { [weak self] in self?.session.point() }
+            hotKeys.add(id: 4, keyCode: kVK_ANSI_P, modifiers: modifiers) { [weak self] in self?.session.point(force: true) }
         } else {
             for id in [2, 3, 4] as [UInt32] { hotKeys.remove(id: id) }
         }
@@ -315,6 +327,33 @@ final class OverlayController: NSObject, NSApplicationDelegate {
 
     func toggle() { visible ? hide() : show() }
 
+    /// Whether the glow and highlights should be on screen: Spotter is showing, and (unless the learner
+    /// switched that off) they are in Spotter or in an editor.
+    private var edgeBelongs: Bool {
+        let front = NSWorkspace.shared.frontmostApplication
+        return visible && Editor.overlayBelongs(
+            onlyOverEditor: extras.glowOnlyOverEditor,
+            editorKnown: editors.currentID != nil,
+            frontBundleID: front?.bundleIdentifier,
+            spotterIsFront: NSApp.isActive || front?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+            barHasFocus: panel.isKeyWindow)
+    }
+
+    @objc private func frontChanged() { syncEdge() }
+
+    /// Fades the glow and highlights in or out to match the app in front. The bar and mascot stay.
+    private func syncEdge() {
+        guard visible, edge != nil else { return }
+        let belongs = edgeBelongs
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            edge.animator().alphaValue = belongs ? 1 : 0
+        }
+        // A step that arrived while another app was in front was not looked at; look now.
+        // Wait a moment first: the editor is still coming forward when the notification arrives.
+        if belongs, session.lookDeferred { session.point(after: 0.8, force: true) }
+    }
+
     func show() {
         layout()
         visible = true
@@ -327,7 +366,7 @@ final class OverlayController: NSObject, NSApplicationDelegate {
         if case .step = session.phase, !CommandLine.arguments.contains("--demo-pointer") { session.point() }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.22
-            edge.animator().alphaValue = 1
+            edge.animator().alphaValue = edgeBelongs ? 1 : 0
             panel.animator().alphaValue = 1
         }
     }

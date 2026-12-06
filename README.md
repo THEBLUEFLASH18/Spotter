@@ -1,6 +1,6 @@
 # Spotter
 
-A coding coach that sits on top of your editor. Spotter lights the edge of the screen when it is on and shows a small bar under the notch where you say what you want to practice, then walks you through it one step at a time.
+A coding coach that sits on top of your editor. Spotter lights the edge of the screen while you are in your editor, a terminal or Spotter itself and shows a small bar under the notch where you say what you want to practice, then walks you through it one step at a time.
 
 Spotter is an early build. Add your own Claude or ChatGPT API key in Settings to get real coaching steps; without one it shows sample steps.
 
@@ -74,10 +74,17 @@ Drag the bar by its background to put it anywhere, and drag its right edge to ma
 
 Turn on **Point at things on my screen** in Settings and Spotter will draw a highlight box around what to click or where to type for each step: a button, a file, or the whole line of code. Under the switch you can add an arrow to the box and pick its colour: **Match the mode** (yellow for Learn, red-orange for Rebuild, green-blue for Practice) or one fixed colour.
 
+- The glow and the highlight box show only while you are in Spotter, a code editor or a terminal. They fade out over a browser or any other app and come back when you return; the bar stays where it is. While they are hidden Spotter does not take a screenshot for pointing either; it looks once you are back. Until Spotter knows your editor (it notices it when you open it, or you pick it in Settings) they stay on over every app, and it can look there too. To keep them on over every app, turn off **Show the glow and highlights only over Spotter and my editor** under the Editor picker in Settings.
 - It is not only for code. Ask how to do something in your editor, such as "show me how to add and delete files in VS Code" or "where are the settings", and Spotter walks you through it one click per step, boxing each button, menu or setting in turn.
 - It works by taking a screenshot (without Spotter's own windows) when a session starts and at each step, and sending it to the AI you chose. It is off until you turn it on, and nothing is captured while it is off.
 - macOS asks for the Screen & System Audio Recording permission. After allowing it, quit and reopen Spotter.
 - The AI decides where to point, so it can be wrong, especially for small targets.
+- Steps that only explain an idea have nothing on screen to find, so Spotter takes no screenshot for them. **Look anyway** in the bar overrides that.
+- **Use a lighter model for pointing** in Settings makes pointing far cheaper by using the provider's lightest model for it. Its boxes may be less exact on small buttons. Your chosen model still plans the steps and checks your work.
+
+## What it costs
+
+Settings shows **Tokens used since Spotter opened**, counted as your provider reports them and split into planning, pointing, checking and videos. Each call is also added as one line to `~/Library/Application Support/Spotter/usage.csv`. Only the time, the kind of call, the model and the token counts are kept: never your goal, code, screen or key. Screenshots are the largest part of a session, so pointing and checking cost the most.
 
 ## Starting from nothing
 

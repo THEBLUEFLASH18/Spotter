@@ -315,6 +315,7 @@ private struct AISection: View {
             EditorRow()
             ScreenRow()
             CheckRow()
+            UsageRow()
             PracticeRow()
         }
         .onChange(of: ai.provider) {
@@ -398,8 +399,29 @@ private struct SettingsButton: View {
 /// Which editor you code in: picked from the list, or left for Spotter to notice on its own.
 private struct EditorRow: View {
     @EnvironmentObject var editors: EditorSettings
+    @EnvironmentObject var extras: ExtrasSettings
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            picker
+            Toggle("Show the glow and highlights only over Spotter and my editor", isOn: $extras.glowOnlyOverEditor)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(Theme.mint)
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+            Text(extras.glowOnlyOverEditor && editors.currentID == nil
+                ? "Spotter doesn’t know your editor yet, so they stay on over every app. Open your editor or pick it above to hide them elsewhere."
+                : extras.glowOnlyOverEditor
+                ? "They fade out while you are in a browser or another app, and come back when you return to your editor, a terminal or Spotter. The bar stays where it is."
+                : "They stay on screen over every app while Spotter is showing.")
+                .font(Theme.ui(12))
+                .foregroundStyle(Theme.slate2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var picker: some View {
         HStack(spacing: 12) {
             Text("Editor")
                 .font(Theme.ui(13, .medium))
@@ -467,6 +489,7 @@ private struct ScreenRow: View {
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
             if ai.seesScreen { markRow }
+            if ai.seesScreen, ai.model(for: ai.provider) != Planner.pointingModel(provider: ai.provider, chosen: "", lighter: true) { lighterRow }
         }
         .padding(.top, 4)
         .onChange(of: ai.seesScreen) { _, on in
@@ -503,6 +526,25 @@ private struct ScreenRow: View {
                 .frame(width: 30, height: 16)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
+    }
+
+    /// Pointing with the provider's lightest model: much cheaper, perhaps less exact.
+    private var lighterRow: some View {
+        let name = ai.provider.models.first { $0.id == Planner.pointingModel(provider: ai.provider, chosen: "", lighter: true) }?.label ?? "a lighter model"
+        return VStack(alignment: .leading, spacing: 6) {
+            Toggle("Use a lighter model for pointing (\(name))", isOn: $ai.lighterPointing)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(Theme.mint)
+                .font(Theme.ui(13, .medium))
+                .foregroundStyle(Theme.paper)
+            Text("Pointing is one of the largest parts of what a session costs. The lighter model makes it far cheaper, but its boxes may be less exact on small buttons. Your chosen model still plans the steps and checks your work.")
+                .font(Theme.ui(12))
+                .foregroundStyle(Theme.slate2)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 2)
     }
@@ -561,6 +603,44 @@ private struct CheckRow: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 4)
+    }
+}
+
+/// How many tokens the AI calls have really used since Spotter was opened.
+private struct UsageRow: View {
+    @ObservedObject private var usage = UsageLog.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text("Tokens used since Spotter opened")
+                    .font(Theme.ui(13, .medium))
+                    .foregroundStyle(Theme.paper)
+                Spacer(minLength: 0)
+                if let url = usage.logURL, FileManager.default.fileExists(atPath: url.path) {
+                    SettingsButton("Show the log") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+            }
+            Text(summary)
+                .font(Theme.ui(12))
+                .foregroundStyle(Theme.slate2)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 4)
+    }
+
+    private var summary: String {
+        let all = usage.total
+        guard all.calls > 0 else {
+            return "Nothing yet. Each AI call is counted here as your provider reports it, and added to a log on this Mac. Only numbers are kept, never your code or screen."
+        }
+        func count(_ n: Int) -> String { n.formatted(.number) }
+        let parts = UsageLog.Kind.allCases.compactMap { kind -> String? in
+            guard let use = usage.totals[kind], use.calls > 0 else { return nil }
+            return "\(kind.title): \(count(use.input + use.output)) tokens, \(use.calls) call\(use.calls == 1 ? "" : "s")"
+        }
+        return "\(count(all.input)) in and \(count(all.output)) out, over \(all.calls) call\(all.calls == 1 ? "" : "s"). " + parts.joined(separator: " · ") + "."
     }
 }
 

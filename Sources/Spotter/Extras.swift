@@ -98,6 +98,9 @@ final class ExtrasSettings: ObservableObject {
     @Published var pointerStyle: PointerStyle { didSet { Self.store.set(pointerStyle.rawValue, forKey: "pointerStyle") } }
     @Published var pointerColour: PointerColour { didSet { Self.store.set(pointerColour.rawValue, forKey: "pointerColour") } }
 
+    /// Whether the glow and highlights show only while the learner is in Spotter or an editor.
+    @Published var glowOnlyOverEditor: Bool { didSet { Self.store.set(glowOnlyOverEditor, forKey: "glowOnlyOverEditor") } }
+
     static let mascotSizes: ClosedRange<Double> = 70...280
     static let barWidths: ClosedRange<Double> = 360...1000
 
@@ -113,6 +116,7 @@ final class ExtrasSettings: ObservableObject {
         videoDestination = store.string(forKey: "videoDestination").flatMap(VideoDestination.init(rawValue:)) ?? .spotter
         pointerStyle = store.string(forKey: "pointerStyle").flatMap(PointerStyle.init(rawValue:)) ?? .box
         pointerColour = store.string(forKey: "pointerColour").flatMap(PointerColour.init(rawValue:)) ?? .mode
+        glowOnlyOverEditor = store.object(forKey: "glowOnlyOverEditor") as? Bool ?? true
         barWidth = (store.object(forKey: "barWidth") as? Double).map { min(max($0, Self.barWidths.lowerBound), Self.barWidths.upperBound) }
     }
 

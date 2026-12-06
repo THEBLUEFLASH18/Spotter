@@ -41,6 +41,11 @@ final class AISettings: ObservableObject {
     @Published var checksWork: Bool {
         didSet { UserDefaults.standard.set(checksWork, forKey: "aiChecksWork") }
     }
+    /// Whether pointing uses the provider's lightest model instead of the chosen one: far cheaper, and
+    /// possibly less exact on small targets. Off until the learner switches it on.
+    @Published var lighterPointing: Bool {
+        didSet { UserDefaults.standard.set(lighterPointing, forKey: "aiLighterPointing") }
+    }
     @Published private var models: [AIProvider: String] = [:]
     @Published private(set) var hasKey: [AIProvider: Bool] = [:]
     /// Keys read this launch, so the Keychain is asked at most once per provider.
@@ -51,6 +56,7 @@ final class AISettings: ObservableObject {
         provider = saved ?? .claude
         seesScreen = UserDefaults.standard.bool(forKey: "aiSeesScreen")
         checksWork = UserDefaults.standard.object(forKey: "aiChecksWork") as? Bool ?? true
+        lighterPointing = UserDefaults.standard.bool(forKey: "aiLighterPointing")
         for p in AIProvider.allCases {
             let stored = UserDefaults.standard.string(forKey: "aiModel.\(p.rawValue)")
             // Fall back to the default if a stored model is no longer offered.

@@ -1023,3 +1023,87 @@ final class HighlightBoxTests: XCTestCase {
         XCTAssertEqual(origin.x, 1314)
     }
 }
+
+final class OverlayBelongsTests: XCTestCase {
+    private func belongs(_ front: String?, spotter: Bool = false, bar: Bool = false, only: Bool = true, known: Bool = true) -> Bool {
+        Editor.overlayBelongs(onlyOverEditor: only, editorKnown: known, frontBundleID: front, spotterIsFront: spotter, barHasFocus: bar)
+    }
+
+    func testStaysOnEverywhereWhenTheEditorIsUnknown() {
+        XCTAssertTrue(belongs("org.gnu.Emacs", known: false))
+        XCTAssertTrue(belongs("com.brave.Browser", known: false))
+        XCTAssertFalse(belongs("org.gnu.Emacs", known: true))
+    }
+
+    func testShowsOverEditorsAndTerminals() {
+        XCTAssertTrue(belongs("com.microsoft.VSCode"))
+        XCTAssertTrue(belongs("com.jetbrains.pycharm"))
+        XCTAssertTrue(belongs("com.apple.Terminal"))
+    }
+
+    func testHidesOverOtherApps() {
+        XCTAssertFalse(belongs("com.brave.Browser"))
+        XCTAssertFalse(belongs("com.apple.finder"))
+        XCTAssertFalse(belongs("com.jetbrains.toolbox"))
+        XCTAssertFalse(belongs(nil))
+    }
+
+    func testShowsWhileInSpotter() {
+        XCTAssertTrue(belongs("com.brave.Browser", spotter: true))
+        XCTAssertTrue(belongs("com.brave.Browser", bar: true))
+    }
+
+    func testSettingOffShowsEverywhere() {
+        XCTAssertTrue(belongs("com.brave.Browser", only: false))
+    }
+}
+
+final class TokenSavingTests: XCTestCase {
+    func testPlanReadsThePointFlagAndDefaultsToPointing() throws {
+        let plan = try Planner.decodePlan(##"{"summary":"s","starter":{"needed":false,"filename":"","content":""},"steps":[{"text":"A Set holds each value once.","why":"","check":false,"point":false,"video":""},{"text":"Find line 3.","why":"","check":true,"video":""}]}"##)
+        XCTAssertEqual(plan.steps.map(\.point), [false, true])
+    }
+
+    func testPlanSchemaAsksForPoint() {
+        let steps = (Planner.planSchema["properties"] as? [String: Any])?["steps"] as? [String: Any]
+        let item = steps?["items"] as? [String: Any]
+        XCTAssertEqual(item?["required"] as? [String], ["text", "why", "check", "point", "video"])
+        XCTAssertNotNil((item?["properties"] as? [String: Any])?["point"])
+    }
+
+    func testOldSavedStepsStillLoad() throws {
+        let old = try JSONDecoder().decode(SavedSession.Step.self, from: Data(##"{"text":"t","why":"w","check":true,"video":""}"##.utf8))
+        XCTAssertNil(old.point)
+    }
+
+    func testPointingModel() {
+        XCTAssertEqual(Planner.pointingModel(provider: .claude, chosen: "claude-opus-5-5", lighter: false), "claude-opus-5-5")
+        XCTAssertEqual(Planner.pointingModel(provider: .claude, chosen: "claude-opus-5-5", lighter: true), "claude-haiku-5-5")
+        XCTAssertTrue(AIProvider.openai.models.contains { $0.id == Planner.pointingModel(provider: .openai, chosen: "x", lighter: true) })
+        XCTAssertTrue(AIProvider.claude.models.contains { $0.id == Planner.pointingModel(provider: .claude, chosen: "x", lighter: true) })
+    }
+
+    func testUsageIsReadFromBothProviders() {
+        let claude = UsageLog.parse(provider: .claude, data: Data(##"{"usage":{"input_tokens":100,"cache_read_input_tokens":20,"cache_creation_input_tokens":5,"output_tokens":40}}"##.utf8))
+        XCTAssertEqual(claude?.input, 125)
+        XCTAssertEqual(claude?.output, 40)
+        let openai = UsageLog.parse(provider: .openai, data: Data(##"{"usage":{"input_tokens":300,"output_tokens":60,"output_tokens_details":{"reasoning_tokens":50}}}"##.utf8))
+        XCTAssertEqual(openai?.input, 300)
+        XCTAssertEqual(openai?.output, 60)
+        XCTAssertNil(UsageLog.parse(provider: .claude, data: Data(##"{"error":{"message":"no"}}"##.utf8)))
+    }
+
+    @MainActor func testUsageLogAddsUpAndWritesLines() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("spotter-usage-\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = UsageLog(fileURL: url)
+        log.record(kind: .pointing, model: "m", input: 2000, output: 50)
+        log.record(kind: .pointing, model: "m", input: 1000, output: 25)
+        log.record(kind: .plan, model: "m", input: 4000, output: 900)
+        XCTAssertEqual(log.totals[.pointing], TokenUse(input: 3000, output: 75, calls: 2))
+        XCTAssertEqual(log.total, TokenUse(input: 7000, output: 975, calls: 3))
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertTrue(lines[1].hasSuffix(",pointing,m,2000,50"))
+    }
+}

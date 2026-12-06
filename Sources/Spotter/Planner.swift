@@ -5,6 +5,8 @@ import Foundation
 enum Planner {
     struct Failure: LocalizedError, Equatable {
         let message: String
+        /// The HTTP status behind it, when the provider answered with an error.
+        var status: Int? = nil
         var errorDescription: String? { message }
     }
 
@@ -16,6 +18,8 @@ enum Planner {
         var check: Bool = true
         /// What to search YouTube for, to find a short explanation of this step. Empty when none fits.
         var video: String = ""
+        /// False when there is nothing on screen for this step, so Spotter doesn't take a screenshot for it.
+        var point: Bool = true
     }
 
     /// A practice file the AI wrote for a learner who has no code yet.
@@ -56,6 +60,9 @@ enum Planner {
     Each step has two parts. "text" is the action: one or two short sentences, concrete, doable in a few \
     minutes. "why" is one short sentence that teaches the idea behind it, in plain words a beginner can \
     follow (longer in learn mode, see Modes); leave it empty only when there is nothing to explain. \
+    "point" is true when the step is about a particular place the learner can see on their screen: a line \
+    or block of code to read or change, a file, a button, a menu, a setting, a panel or the terminal. It is \
+    false for steps that only explain an idea or ask them to think, with nothing on screen to look at. \
     "check" is true only when the step asks the learner to write or change code, so there is something in \
     their file to verify; it is false for steps that only explain, or ask them to read, think or run \
     something. "video" is a short YouTube search query (four to eight words, naming the language and \
@@ -222,9 +229,10 @@ enum Planner {
                         "text": ["type": "string"],
                         "why": ["type": "string"],
                         "check": ["type": "boolean"],
+                        "point": ["type": "boolean"],
                         "video": ["type": "string"],
                     ],
-                    "required": ["text", "why", "check", "video"],
+                    "required": ["text", "why", "check", "point", "video"],
                     "additionalProperties": false,
                 ],
             ],
@@ -444,7 +452,7 @@ enum Planner {
 
     private struct RawPlan: Decodable {
         struct RawStarter: Decodable { let needed: Bool; let filename: String; let content: String }
-        struct RawStep: Decodable { let text: String; let why: String?; let check: Bool?; let video: String? }
+        struct RawStep: Decodable { let text: String; let why: String?; let check: Bool?; let point: Bool?; let video: String? }
         let summary: String?
         let starter: RawStarter?
         let steps: [RawStep]
@@ -473,8 +481,11 @@ enum Planner {
         let raw = try JSONDecoder().decode(RawPlan.self, from: Data(text.utf8))
         func clean(_ s: String?, _ limit: Int) -> String { clipped(s, limit) }
         let steps = raw.steps
-            // Safety nets only: the prompt asks for far less. A missing "check" means check it.
-            .map { Step(text: clean($0.text, 800), why: clean($0.why, 700), check: $0.check ?? true, video: clean($0.video, 120)) }
+            // Safety nets only: the prompt asks for far less. A missing "check" or "point" means do it.
+            .map {
+                Step(text: clean($0.text, 800), why: clean($0.why, 700), check: $0.check ?? true,
+                     video: clean($0.video, 120), point: $0.point ?? true)
+            }
             .filter { !$0.text.isEmpty }
             .prefix(max(maxSteps, 1))
         var starter: Starter?
@@ -597,7 +608,7 @@ enum Planner {
         files: [(name: String, content: String)], image: Image?
     ) async throws -> Verdict {
         let (status, data) = try await send(try checkRequest(
-            provider: provider, model: model, key: key, goal: goal, step: step, editor: editor, files: files, image: image))
+            provider: provider, model: model, key: key, goal: goal, step: step, editor: editor, files: files, image: image), .check, provider: provider, model: model)
         return try verdict(provider: provider, status: status, data: data)
     }
 
@@ -661,7 +672,7 @@ enum Planner {
         provider: AIProvider, model: String, key: String, goal: String, step: String, candidates: String
     ) async throws -> VideoPick {
         let (status, data) = try await send(try videoRequest(
-            provider: provider, model: model, key: key, goal: goal, step: step, candidates: candidates))
+            provider: provider, model: model, key: key, goal: goal, step: step, candidates: candidates), .video, provider: provider, model: model)
         return try videoPick(provider: provider, status: status, data: data)
     }
 
@@ -709,7 +720,7 @@ enum Planner {
             let trimmed = detail.map { String($0.prefix(180)) }
             message = trimmed.map { "\(provider.company) said: \($0)" } ?? "\(provider.company) returned an error (\(status))."
         }
-        return Failure(message: message)
+        return Failure(message: message, status: status)
     }
 
     static func describe(_ error: Error) -> String {
@@ -742,9 +753,23 @@ enum Planner {
         return URLSession(configuration: config)
     }()
 
-    private static func send(_ request: URLRequest) async throws -> (Int, Data) {
+    /// Sends a request. When it is one of the paid calls, what it used is added to the usage log.
+    private static func send(_ request: URLRequest, _ kind: UsageLog.Kind? = nil, provider: AIProvider? = nil, model: String = "") async throws -> (Int, Data) {
         let (data, response) = try await session.data(for: request)
+        if let kind, let provider, let use = UsageLog.parse(provider: provider, data: data) {
+            await UsageLog.shared.record(kind: kind, model: use.model ?? model, input: use.input, output: use.output)
+        }
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+
+    /// The model that looks at the screen to point: the learner's own, or the provider's lightest one when
+    /// they chose the lighter option (a much cheaper call that may be less exact on small targets).
+    static func pointingModel(provider: AIProvider, chosen: String, lighter: Bool) -> String {
+        guard lighter else { return chosen }
+        switch provider {
+        case .claude: return "claude-haiku-5-5"
+        case .openai: return "gpt-6-luna"
+        }
     }
 
     static func plan(
@@ -753,7 +778,7 @@ enum Planner {
     ) async throws -> Plan {
         let (status, data) = try await send(try planRequest(
             provider: provider, model: model, key: key, goal: goal, editor: editor, commentTags: commentTags,
-            mode: mode, subfolder: subfolder, image: image))
+            mode: mode, subfolder: subfolder, image: image), .plan, provider: provider, model: model)
         return try plan(provider: provider, status: status, data: data, maxSteps: mode?.maxSteps ?? maxSteps)
     }
 
@@ -761,7 +786,7 @@ enum Planner {
         provider: AIProvider, model: String, key: String, goal: String, step: String, editor: String?, image: Image
     ) async throws -> Target? {
         let (status, data) = try await send(try pointingRequest(
-            provider: provider, model: model, key: key, goal: goal, step: step, editor: editor, image: image))
+            provider: provider, model: model, key: key, goal: goal, step: step, editor: editor, image: image), .pointing, provider: provider, model: model)
         return try target(provider: provider, status: status, data: data, image: image)
     }
 

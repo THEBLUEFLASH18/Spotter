@@ -8,6 +8,8 @@ struct SavedSession: Codable, Equatable {
         var why: String
         var check: Bool
         var video: String
+        /// Missing in sessions saved before 0.9, which pointed at every step.
+        var point: Bool?
     }
     struct Starter: Codable, Equatable {
         var filename: String

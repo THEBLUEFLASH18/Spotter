@@ -552,18 +552,23 @@ struct StepStatus: View {
         case .found(let label):
             HStack(spacing: 6) {
                 line(Theme.mint) { Text("Pointing at \(label)").foregroundStyle(Theme.slate).lineLimit(1) }
-                link("Look again") { session.point() }
+                link("Look again") { session.point(force: true) }
+            }
+        case .skipped:
+            HStack(spacing: 6) {
+                line(Theme.slate2) { Text("Nothing to find on screen for this step").foregroundStyle(Theme.slate2).lineLimit(1) }
+                link("Look anyway") { session.point(force: true) }
             }
         case .nothing:
             HStack(spacing: 6) {
                 line(Theme.slate2) { Text("Nothing to point at for this step").foregroundStyle(Theme.slate2).lineLimit(1) }
-                link("Look again") { session.point() }
+                link("Look again") { session.point(force: true) }
             }
         case .failed(let message):
             line(Theme.rose) {
                 Text(message).foregroundStyle(Theme.rose).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
-            link("Look again") { session.point() }
+            link("Look again") { session.point(force: true) }
         }
     }
 

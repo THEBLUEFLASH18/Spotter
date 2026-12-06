@@ -54,6 +54,8 @@ enum Pointing: Equatable {
     case looking
     case found(String)
     case nothing
+    /// The plan said this step has nothing on screen, so no screenshot was taken. "Look anyway" overrides.
+    case skipped
     case failed(String)
 }
 
@@ -135,6 +137,11 @@ final class Session: ObservableObject {
     var practice: PracticeSettings?
     /// Takes a screenshot sized for the given model limits. Set by the window controller.
     var capture: (((edge: Int, tokens: Int)) async throws -> Planner.Image)?
+    /// Asked just before a pointing screenshot: false while the highlights are hidden because another app
+    /// is in front, so Spotter neither captures that app nor pays for a look nobody would see.
+    var mayLook: (() -> Bool)?
+    /// A look was skipped because mayLook said no; the overlay looks once the highlights come back.
+    private(set) var lookDeferred = false
     /// Who is planning the current session: a provider name, or nil for sample steps.
     @Published private(set) var planner: String?
     /// The provider, model and key in use for this session's follow-up requests.
@@ -278,7 +285,7 @@ final class Session: ObservableObject {
         if case .step(let i) = phase { index = i }
         let saved = SavedSession(
             goal: trimmedGoal, mode: mode.rawValue,
-            steps: steps.map { SavedSession.Step(text: $0.text, why: $0.why, check: $0.check, video: $0.video) },
+            steps: steps.map { SavedSession.Step(text: $0.text, why: $0.why, check: $0.check, video: $0.video, point: $0.point) },
             index: index, summary: summary,
             starter: phase == .starter ? starter.map { SavedSession.Starter(filename: $0.filename, content: $0.content) } : nil,
             sessionFolder: sessionFolder?.path, starterFile: starterFile?.path, plannedSubfolder: plannedSubfolder,
@@ -299,7 +306,7 @@ final class Session: ObservableObject {
         resumable = nil
         if let savedMode = Mode(rawValue: saved.mode) { mode = savedMode }
         goal = saved.goal
-        steps = saved.steps.map { Planner.Step(text: $0.text, why: $0.why, check: $0.check, video: $0.video) }
+        steps = saved.steps.map { Planner.Step(text: $0.text, why: $0.why, check: $0.check, video: $0.video, point: $0.point ?? true) }
         summary = saved.summary
         plannedSubfolder = saved.plannedSubfolder
         // The practice file may have been moved or deleted since; only keep what is still there.
@@ -345,7 +352,8 @@ final class Session: ObservableObject {
             }
             // A Next pressed while the key was still coming gets its check now, or moves on if there is none to do.
             if let waiting, self.phase == .step(waiting), self.review == .checking {
-                if self.canCheck { self.check(step: waiting) } else { self.advance(from: waiting) }
+                // The step was shown before the key arrived, so it never got its look.
+                if self.canCheck { self.point(); self.check(step: waiting) } else { self.advance(from: waiting) }
             } else if self.active != nil, case .step = self.phase {
                 self.point()
             }
@@ -387,7 +395,8 @@ final class Session: ObservableObject {
                                           content: starter.content.replacingOccurrences(of: planned, with: actual))
                 steps = steps.map {
                     Planner.Step(text: $0.text.replacingOccurrences(of: planned, with: actual),
-                                 why: $0.why.replacingOccurrences(of: planned, with: actual), check: $0.check)
+                                 why: $0.why.replacingOccurrences(of: planned, with: actual), check: $0.check,
+                                 video: $0.video, point: $0.point)
                 }
             }
             let saved = try PracticeFiles.write(starter, goal: trimmedGoal, in: root, preferredFolder: actual)
@@ -616,7 +625,9 @@ final class Session: ObservableObject {
     // MARK: Pointing
 
     /// Looks at the screen and points at what the current step is about. Safe to call again at any time.
-    func point(after delay: Double = 0) {
+    /// `force` looks even when the plan said this step has nothing on screen (the learner asked).
+    func point(after delay: Double = 0, force: Bool = false) {
+        lookDeferred = false
         looking?.cancel()
         pointer = nil
         guard case .step(let index) = phase, steps.indices.contains(index),
@@ -625,7 +636,13 @@ final class Session: ObservableObject {
             pointing = .off
             return
         }
+        // Explain-only steps: nothing to find, so don't spend a screenshot on them.
+        guard force || steps[index].point else {
+            pointing = .skipped
+            return
+        }
         let step = steps[index].text, goal = trimmedGoal, editor = editors?.currentName
+        let model = Planner.pointingModel(provider: active.provider, chosen: active.model, lighter: ai?.lighterPointing == true)
         pointing = .looking
         looking = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
@@ -638,13 +655,22 @@ final class Session: ObservableObject {
                     if self?.phase == .step(index) { self?.pointing = .off }
                     return
                 }
-                let image = try await capture(Planner.imageLimits(provider: active.provider, model: active.model))
+                guard self?.mayLook?() != false else {
+                    if let self, self.phase == .step(index) { self.lookDeferred = true; self.pointing = .off }
+                    return
+                }
+                let image = try await capture(Planner.imageLimits(provider: active.provider, model: model))
                 target = try await Planner.locate(
-                    provider: active.provider, model: active.model, key: active.key,
+                    provider: active.provider, model: model, key: active.key,
                     goal: goal, step: step, editor: editor, image: image)
                 outcome = target.map { .found($0.label) } ?? .nothing
             } catch {
-                outcome = .failed(Planner.describe(error))
+                // The lighter model was refused, not the learner's chosen one: name the setting that fixes it.
+                if model != active.model, let status = (error as? Planner.Failure)?.status, status == 403 || status == 404 {
+                    outcome = .failed("The lighter pointing model isn’t available on this key. Switch it off in Settings.")
+                } else {
+                    outcome = .failed(Planner.describe(error))
+                }
             }
             // Only apply the answer if the learner is still on the step it was for.
             guard let self, !Task.isCancelled, self.phase == .step(index) else { return }
@@ -661,6 +687,7 @@ final class Session: ObservableObject {
         looking = nil
         pointer = nil
         pointing = .off
+        lookDeferred = false
     }
 
     /// Turns the glow green to say "that was right". It stays green on the final step until the learner
