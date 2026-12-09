@@ -1,5 +1,7 @@
 # Spotter
 
+![Spotter, a coding coach for macOS, with Terminal Spotter holding an ASCII dumbbell](assets/marketing/spotter-terminal-readme-hero.png)
+
 A coding coach that sits on top of your editor. Spotter lights the edge of the screen while you are in your editor, a terminal or Spotter itself and shows a small bar under the notch where you say what you want to practice, then walks you through it one step at a time.
 
 Spotter is an early build. Add your own Claude or ChatGPT API key in Settings to get real coaching steps; without one it shows sample steps.
