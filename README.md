@@ -51,7 +51,7 @@ When you press Next on a step that asks for code, the AI reads your saved practi
 
 ## The mascot
 
-Spotter's cloud mascot lives in its own small see-through window, in the bottom-right corner to begin with. It rests while it waits, works out while Spotter thinks or checks your work, celebrates when a step is right, and dances for a moment when you finish a session.
+Spotter's mascot, Terminal Spotter, lives in its own small see-through window, in the bottom-right corner to begin with. It idles and blinks while it waits, curls its dumbbell while Spotter thinks or checks your work, celebrates when a step is right, and does a victory hop when you finish a session.
 
 - It reads each step, and what the check said, aloud. Click the mascot to stop it, or to hear the step again.
 - **Natural voice:** in Settings under **Mascot**, choose **Download natural voice** for a smooth, human-sounding voice (about 175 MB, one download, free). It is computer-generated and runs entirely on your Mac. It needs an Apple silicon Mac with macOS 15 or later; other Macs use the Mac's own voice.
@@ -127,5 +127,5 @@ It is not an Apple Developer ID: other Macs still show the "Open Anyway" warning
 - `design/`: the design reference and tokens the interface was built from
 - `scripts/`: build, DMG and release scripts
 - `assets/AppIcon.png`: the app icon
-- `assets/Mascot/`: the mascot's animation frames, made by `scripts/make-mascot-frames.py`
+- `assets/Mascot/`: the mascot's animation frames, made by `scripts/make-mascot-frames.py` from the clips in `assets/MascotSource/` (the clips are not put in the app)
 - `THIRD-PARTY-NOTICES.md`: credits for the open-source projects Spotter builds on

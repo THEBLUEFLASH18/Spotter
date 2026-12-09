@@ -30,7 +30,7 @@ Spotter builds on the work of others. This file credits each project and says ho
 
 ## Mascot artwork
 
-- The cloud mascot and its animations are original artwork belonging to Spotter's author. They are not open-source material and are not covered by any of the licences above.
+- The Terminal Spotter mascot and its animations are original artwork belonging to Spotter's author. They are not open-source material and are not covered by any of the licences above.
 
 ## FluidAudio
 

@@ -169,6 +169,11 @@ final class OverlayController: NSObject, NSApplicationDelegate {
             return self.handleKey(event) ? nil : event
         }
         show()
+        // `Spotter --demo-finish` ends a session a few seconds after launch, to check the mascot's victory clip
+        // and the fade that follows it.
+        if CommandLine.arguments.contains("--demo-finish") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.hide(completed: true) }
+        }
         // `Spotter --settings` opens Settings straight away (handy when working on that window).
         if CommandLine.arguments.contains("--settings") { openSettings() }
         // `Spotter --demo-video <id>` opens the floating video window, muted, to check that playback works.

@@ -1107,3 +1107,67 @@ final class TokenSavingTests: XCTestCase {
         XCTAssertTrue(lines[1].hasSuffix(",pointing,m,2000,50"))
     }
 }
+
+final class MascotClipTests: XCTestCase {
+    func testALoopWrapsRound() {
+        XCTAssertEqual(MascotAssets.frame(elapsed: 0, fps: 12, count: 30, loops: true), 0)
+        XCTAssertEqual(MascotAssets.frame(elapsed: 1, fps: 12, count: 30, loops: true), 12)
+        XCTAssertEqual(MascotAssets.frame(elapsed: 2.5, fps: 12, count: 30, loops: true), 0)
+    }
+
+    func testAPlayOnceClipStopsOnItsLastFrame() {
+        XCTAssertEqual(MascotAssets.frame(elapsed: 1, fps: 12, count: 30, loops: false), 12)
+        XCTAssertEqual(MascotAssets.frame(elapsed: 2.5, fps: 12, count: 30, loops: false), 29)
+        XCTAssertEqual(MascotAssets.frame(elapsed: 600, fps: 12, count: 30, loops: false), 29)
+        XCTAssertEqual(MascotAssets.frame(elapsed: -1, fps: 12, count: 30, loops: false), 0)
+        XCTAssertEqual(MascotAssets.frame(elapsed: 1, fps: 12, count: 0, loops: false), 0)
+    }
+
+    /// The artwork in assets/Mascot is what the app ships: every clip the app plays must be there, whole.
+    func testTheShippedArtworkIsComplete() throws {
+        let assets = MascotAssets.shared
+        try XCTSkipUnless(assets.isAvailable, "assets/Mascot is not next to the sources")
+        for name in ["idle", "curl", "complete"] {
+            XCTAssertFalse(assets.animations[name, default: []].isEmpty, name)
+        }
+        XCTAssertFalse(assets.playsOnce.contains("idle"))
+        XCTAssertFalse(assets.playsOnce.contains("curl"))
+        XCTAssertTrue(assets.playsOnce.contains("complete"))
+        for still in ["rest", "hurray", "complete"] { XCTAssertNotNil(assets.stills[still], still) }
+        let folder = try XCTUnwrap(MascotAssets.folder)
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("manifest.json"))) as? [String: Any])
+        for (name, entry) in try XCTUnwrap(manifest["animations"] as? [String: [String: Any]]) {
+            XCTAssertEqual(assets.animations[name]?.count, entry["frames"] as? Int, "\(name): a frame is missing or unreadable")
+        }
+        // The victory clip is short enough that the mascot is not left standing about.
+        XCTAssertLessThan(try XCTUnwrap(assets.duration(of: "complete")), 8)
+        // A thumbs-up, once there is one, must finish inside the three seconds a right answer is celebrated.
+        if let thumbsUp = assets.duration(of: "correct") {
+            XCTAssertTrue(assets.playsOnce.contains("correct"))
+            XCTAssertLessThan(thumbsUp + 0.35, 3)
+        }
+    }
+}
+
+final class MascotMoodTests: XCTestCase {
+    private func mood(finished: Bool = false, celebrating: Bool = false, done: Bool = false, busy: Bool = false, inSession: Bool = false) -> MascotMood {
+        MascotMood.current(finished: finished, celebrating: celebrating, thumbsUpDone: done, busy: busy, inSession: inSession)
+    }
+
+    func testEachStateGetsItsClip() {
+        XCTAssertEqual(mood(), .resting)
+        XCTAssertEqual(mood(inSession: true), .ready)
+        XCTAssertEqual(mood(busy: true, inSession: true), .lifting)
+        XCTAssertEqual(mood(busy: true), .lifting)
+        XCTAssertEqual(mood(celebrating: true, inSession: true), .hurray)
+    }
+
+    func testAFinishedSessionWinsOverARightAnswer() {
+        XCTAssertEqual(mood(finished: true, celebrating: true, busy: true, inSession: true), .dancing)
+    }
+
+    func testAfterTheThumbsUpTheMascotFollowsTheApp() {
+        XCTAssertEqual(mood(celebrating: true, done: true, inSession: true), .ready)
+        XCTAssertEqual(mood(celebrating: true, done: true, busy: true, inSession: true), .lifting)
+    }
+}

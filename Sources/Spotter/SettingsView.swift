@@ -655,7 +655,7 @@ private struct MascotSection: View {
                 Text("Mascot")
                     .font(Theme.ui(20, .semibold))
                     .foregroundStyle(Theme.paper)
-                Text("Spotter’s cloud works out while Spotter thinks, celebrates when a step is right, and can read each step to you. Drag it anywhere on screen.")
+                Text("Terminal Spotter works out while Spotter thinks, celebrates when a step is right, and can read each step to you. Drag it anywhere on screen.")
                     .font(Theme.ui(13))
                     .foregroundStyle(Theme.slate)
                     .fixedSize(horizontal: false, vertical: true)

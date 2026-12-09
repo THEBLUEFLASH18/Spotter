@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The mascot's animation frames and poses, cut from the owner's own artwork (see scripts/make-mascot-frames.py).
+/// The mascot's animation frames and poses: Terminal Spotter, cut from the owner's own clips (see
+/// scripts/make-mascot-frames.py; the clips themselves are in assets/MascotSource and are not bundled).
 /// Loaded once from the app's Resources/Mascot folder, or from assets/Mascot when run from the source tree.
 final class MascotAssets {
     static let shared = MascotAssets()
@@ -17,6 +18,8 @@ final class MascotAssets {
     let fps: Double
     private(set) var animations: [String: [NSImage]] = [:]
     private(set) var stills: [String: NSImage] = [:]
+    /// Animations that play once and stop (a thumbs-up, the victory hop) instead of looping.
+    private(set) var playsOnce: Set<String> = []
     var isAvailable: Bool { !animations.isEmpty || !stills.isEmpty }
 
     static var folder: URL? {
@@ -43,7 +46,10 @@ final class MascotAssets {
             let frames = (0..<max(animation.frames, 0)).compactMap { index in
                 NSImage(contentsOf: folder.appendingPathComponent(name).appendingPathComponent(String(format: "%03d.png", index)))
             }
-            if !frames.isEmpty { animations[name] = frames }
+            if !frames.isEmpty {
+                animations[name] = frames
+                if animation.loop == false { playsOnce.insert(name) }
+            }
         }
         for (name, file) in manifest.stills {
             // File names come from our own manifest, but never follow one out of the folder.
@@ -51,20 +57,58 @@ final class MascotAssets {
             stills[name] = image
         }
     }
+
+    /// How long one pass of an animation takes, or nil when there is no such animation.
+    func duration(of name: String) -> Double? {
+        animations[name].map { Double($0.count) / fps }
+    }
+
+    /// Which frame of a clip shows after `elapsed` seconds: a loop wraps round, a play-once clip stops on
+    /// its last frame.
+    static func frame(elapsed: Double, fps: Double, count: Int, loops: Bool) -> Int {
+        guard count > 0 else { return 0 }
+        let index = Int((max(elapsed, 0) * fps).rounded(.down))
+        return loops ? index % count : min(index, count - 1)
+    }
 }
 
 /// What the mascot is doing, decided from what Spotter is doing.
 enum MascotMood: Equatable {
-    /// Waiting for a goal: sitting on the bench.
+    /// Waiting for a goal: idling, with a blink now and then.
     case resting
     /// A step is showing: standing ready.
     case ready
-    /// Spotter is thinking, checking or looking: working out.
+    /// Spotter is thinking, checking or looking: curling its dumbbell.
     case lifting
-    /// A step was right.
+    /// A step was right: a thumbs-up, once.
     case hurray
-    /// A session just finished: a little dance.
+    /// A session just finished: the victory hop, once.
     case dancing
+
+    /// Decides the mood from what Spotter is doing. A finished session wins over a right answer, so only
+    /// the victory clip plays when both happen at once; a thumbs-up that has played through gives way to
+    /// whatever Spotter is doing now.
+    static func current(finished: Bool, celebrating: Bool, thumbsUpDone: Bool, busy: Bool, inSession: Bool) -> MascotMood {
+        if finished { return .dancing }
+        if celebrating, !thumbsUpDone { return .hurray }
+        if busy { return .lifting }
+        return inSession ? .ready : .resting
+    }
+
+    /// `Spotter --demo-mascot lifting` (or resting, ready, hurray, dancing) holds the mascot in one state,
+    /// to check how each looks in the real window.
+    static let demo: MascotMood? = {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--demo-mascot"), flag + 1 < arguments.count else { return nil }
+        switch arguments[flag + 1] {
+        case "resting": return .resting
+        case "ready": return .ready
+        case "lifting": return .lifting
+        case "hurray": return .hurray
+        case "dancing": return .dancing
+        default: return nil
+        }
+    }()
 }
 
 struct MascotView: View {
@@ -77,24 +121,29 @@ struct MascotView: View {
     var onTap: () -> Void = {}
 
     private let assets = MascotAssets.shared
+    /// The thumbs-up has played through for the step being celebrated, so the mascot is back to what
+    /// Spotter is doing now even though the glow is still green.
+    @State private var thumbsUpDone = false
 
     var mood: MascotMood {
-        if dancing { return .dancing }
-        if session.celebrating { return .hurray }
-        if session.phase == .thinking || session.review == .checking || session.pointing == .looking || session.video == .searching {
-            return .lifting
-        }
-        if case .step = session.phase { return .ready }
-        if session.phase == .starter { return .ready }
-        return .resting
+        if let demo = MascotMood.demo, !dancing { return demo }
+        var inSession = session.phase == .starter
+        if case .step = session.phase { inSession = true }
+        return MascotMood.current(
+            finished: dancing, celebrating: session.celebrating, thumbsUpDone: thumbsUpDone,
+            busy: session.phase == .thinking || session.review == .checking || session.pointing == .looking || session.video == .searching,
+            inSession: inSession)
     }
 
     var body: some View {
         let size = CGFloat(extras.mascotSize)
         ZStack {
             WindowDragArea()
+            // A quick cross-fade between states, so a change of pose or prop doesn't pop.
             figure
                 .frame(width: size, height: size)
+                .id(figureKey)
+                .transition(.opacity)
                 .allowsHitTesting(false)
         }
         .frame(width: size, height: size)
@@ -103,7 +152,19 @@ struct MascotView: View {
         .help("Drag me anywhere. Click to hear the step again, or to stop.")
         .accessibilityElement()
         .accessibilityLabel(label)
-        .animation(Theme.calm(0.25), value: mood)
+        .animation(Theme.calm(0.25), value: figureKey)
+        // Each new "that was right" gets its own thumbs-up.
+        .onChange(of: session.celebrating) { _, _ in thumbsUpDone = false }
+    }
+
+    /// What is drawn, so two moods that share a clip don't cross-fade into themselves.
+    private var figureKey: String {
+        switch mood {
+        case .resting, .ready: return "idle"
+        case .lifting: return "curl"
+        case .hurray: return "hurray"
+        case .dancing: return "complete"
+        }
     }
 
     private var label: String {
@@ -112,7 +173,7 @@ struct MascotView: View {
         case .ready: return "Spotter’s mascot, ready"
         case .lifting: return "Spotter’s mascot, working out while Spotter thinks"
         case .hurray: return "Spotter’s mascot, celebrating: that step was right"
-        case .dancing: return "Spotter’s mascot, dancing"
+        case .dancing: return "Spotter’s mascot, celebrating a finished session"
         }
     }
 
@@ -120,17 +181,30 @@ struct MascotView: View {
     private var figure: some View {
         switch mood {
         case .resting:
-            still("rest") ?? loop("idle", motion: .none)
+            loop("idle", motion: .none)
         case .ready:
             // A gentle bob while it is reading to you.
             loop("idle", motion: narrator.isSpeaking ? .talk : .none)
         case .lifting:
             loop("curl", motion: .none)
         case .hurray:
-            Jump { still("hurray") ?? loop("idle", motion: .none) }
+            // The thumbs-up clip when there is one; until then, the celebrating pose with a couple of hops.
+            once("correct", still: "hurray") { thumbsUpDone = true }
+                ?? AnyView(Jump { still("hurray") ?? loop("idle", motion: .none) })
         case .dancing:
-            loop("idle", motion: .dance)
+            // The window controller fades the mascot out once the clip has played.
+            once("complete", still: "complete") {} ?? loop("idle", motion: .dance)
         }
+    }
+
+    /// A clip that plays through once and stays on its last frame, or nil when the artwork has no such
+    /// clip. With Reduce Motion it is a single still pose instead.
+    private func once(_ name: String, still fallback: String, finished: @escaping () -> Void) -> AnyView? {
+        guard let frames = assets.animations[name], !frames.isEmpty else { return nil }
+        if reduceMotion {
+            return still(fallback) ?? AnyView(Image(nsImage: frames[frames.count - 1]).resizable().interpolation(.high).scaledToFit())
+        }
+        return AnyView(OneShot(frames: frames, fps: assets.fps, finished: finished))
     }
 
     private enum Motion { case none, talk, dance }
@@ -144,12 +218,12 @@ struct MascotView: View {
             return still("rest") ?? AnyView(EmptyView())
         }
         if reduceMotion {
-            return AnyView(Image(nsImage: frames[0]).resizable().interpolation(.high).scaledToFit())
+            return still("rest") ?? AnyView(Image(nsImage: frames[0]).resizable().interpolation(.high).scaledToFit())
         }
         let fps = assets.fps
         return AnyView(TimelineView(.periodic(from: .now, by: 1 / fps)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
-            let index = Int(time * fps) % frames.count
+            let index = MascotAssets.frame(elapsed: time, fps: fps, count: frames.count, loops: true)
             let image = Image(nsImage: frames[index]).resizable().interpolation(.high).scaledToFit()
             switch motion {
             case .none:
@@ -162,6 +236,26 @@ struct MascotView: View {
                     .offset(x: CGFloat(sin(time * 3) * 6), y: CGFloat(-abs(sin(time * 6)) * 8))
             }
         })
+    }
+}
+
+/// Plays a clip's frames once from the moment it appears, holds the last one, and says when it is done.
+private struct OneShot: View {
+    let frames: [NSImage]
+    let fps: Double
+    let finished: () -> Void
+    @State private var start = Date()
+
+    var body: some View {
+        TimelineView(.periodic(from: start, by: 1 / fps)) { timeline in
+            let index = MascotAssets.frame(elapsed: timeline.date.timeIntervalSince(start), fps: fps, count: frames.count, loops: false)
+            Image(nsImage: frames[index]).resizable().interpolation(.high).scaledToFit()
+        }
+        .task {
+            // A little longer than the clip, so its last frame is seen before the mascot moves on.
+            try? await Task.sleep(for: .seconds(Double(frames.count) / fps + 0.35))
+            if !Task.isCancelled { finished() }
+        }
     }
 }
 
@@ -264,7 +358,7 @@ final class MascotController {
         panel.setFrame(NSRect(x: topLeft.x, y: topLeft.y - side, width: side, height: side), display: true)
     }
 
-    /// Hides the mascot. After a finished session it dances for a few seconds first.
+    /// Hides the mascot. After a finished session it plays its victory clip first.
     func hide(immediately: Bool) {
         farewell?.cancel()
         guard let panel, panel.isVisible else { return }
@@ -278,13 +372,21 @@ final class MascotController {
             guard let self, let panel = self.panel else { return }
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; panel.animator().alphaValue = 0 }, completionHandler: {
                 MainActor.assumeIsolated {
+                    // The mascot was shown again during the fade: leave it on screen.
+                    guard self.state.dancing else { return }
                     panel.orderOut(nil)
                     self.state.dancing = false
                 }
             })
         }
         farewell = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+        // Long enough for the victory clip to play through; four seconds when there is none, or with Reduce
+        // Motion, where a still pose shows instead.
+        var wait = 4.0
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let clip = MascotAssets.shared.duration(of: "complete") {
+            wait = min(max(clip + 0.8, 2), 10)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
     }
 
     func resetPosition() {
